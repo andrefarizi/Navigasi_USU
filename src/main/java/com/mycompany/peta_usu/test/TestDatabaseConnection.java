@@ -19,7 +19,7 @@ public class TestDatabaseConnection {
             Connection conn = dbConn.getConnection();
             
             if (conn != null && !conn.isClosed()) {
-                System.out.println("✅ Database connection SUCCESS!");
+                System.out.println("Database connection SUCCESS!");
                 
                 // Test query users table
                 Statement stmt = conn.createStatement();
@@ -38,11 +38,11 @@ public class TestDatabaseConnection {
                 stmt.close();
                 
             } else {
-                System.out.println("❌ Database connection FAILED!");
+                System.out.println("Database connection FAILED!");
             }
             
         } catch (Exception e) {
-            System.out.println("❌ ERROR: " + e.getMessage());
+            System.out.println("ERROR: " + e.getMessage());
             System.out.println("\nKemungkinan masalah:");
             System.out.println("1. MySQL tidak running");
             System.out.println("2. Database 'navigasi_usu' belum dibuat");

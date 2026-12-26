@@ -33,10 +33,8 @@ import java.util.logging.Logger;
 public class RoomDAO {
     
     private static final Logger logger = Logger.getLogger(RoomDAO.class.getName());
-    private final Connection connection;
     
     public RoomDAO() {
-        this.connection = DatabaseConnection.getInstance().getConnection();
     }
     
     /**
@@ -50,7 +48,8 @@ public class RoomDAO {
                     "WHERE r.building_id = ? AND r.is_available = TRUE " +
                     "ORDER BY r.floor_number, r.room_code";
         
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getInstance().getConnection();
+             PreparedStatement pstmt = connection.prepareStatement(sql)) {
             pstmt.setInt(1, buildingId);
             
             try (ResultSet rs = pstmt.executeQuery()) {
@@ -75,7 +74,8 @@ public class RoomDAO {
                     "JOIN buildings b ON r.building_id = b.building_id " +
                     "WHERE r.room_id = ?";
         
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getInstance().getConnection();
+             PreparedStatement pstmt = connection.prepareStatement(sql)) {
             pstmt.setInt(1, roomId);
             
             try (ResultSet rs = pstmt.executeQuery()) {
@@ -101,7 +101,8 @@ public class RoomDAO {
                     "JOIN buildings b ON r.building_id = b.building_id " +
                     "ORDER BY b.building_name, r.floor_number, r.room_code";
         
-        try (Statement stmt = connection.createStatement();
+        try (Connection connection = DatabaseConnection.getInstance().getConnection();
+             Statement stmt = connection.createStatement();
              ResultSet rs = stmt.executeQuery(sql)) {
             
             while (rs.next()) {
@@ -124,7 +125,8 @@ public class RoomDAO {
                     "JOIN buildings b ON r.building_id = b.building_id " +
                     "WHERE r.room_code = ?";
         
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getInstance().getConnection();
+             PreparedStatement pstmt = connection.prepareStatement(sql)) {
             pstmt.setString(1, roomCode);
             
             try (ResultSet rs = pstmt.executeQuery()) {
@@ -148,7 +150,8 @@ public class RoomDAO {
                     "room_type, capacity, description, is_available) " +
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
         
-        try (PreparedStatement pstmt = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+        try (Connection connection = DatabaseConnection.getInstance().getConnection();
+             PreparedStatement pstmt = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             pstmt.setInt(1, room.getBuildingId());
             pstmt.setString(2, room.getRoomCode());
             pstmt.setString(3, room.getRoomName());
@@ -185,7 +188,8 @@ public class RoomDAO {
                     "floor_number = ?, room_type = ?, capacity = ?, description = ?, " +
                     "is_available = ? WHERE room_id = ?";
         
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getInstance().getConnection();
+             PreparedStatement pstmt = connection.prepareStatement(sql)) {
             pstmt.setInt(1, room.getBuildingId());
             pstmt.setString(2, room.getRoomCode());
             pstmt.setString(3, room.getRoomName());
@@ -216,7 +220,8 @@ public class RoomDAO {
     public boolean deleteRoom(int roomId) {
         String sql = "DELETE FROM rooms WHERE room_id = ?";
         
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getInstance().getConnection();
+             PreparedStatement pstmt = connection.prepareStatement(sql)) {
             pstmt.setInt(1, roomId);
             
             int affectedRows = pstmt.executeUpdate();
@@ -245,7 +250,8 @@ public class RoomDAO {
                     "AND r.is_available = TRUE " +
                     "ORDER BY r.room_code";
         
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getInstance().getConnection();
+             PreparedStatement pstmt = connection.prepareStatement(sql)) {
             String searchPattern = "%" + keyword + "%";
             pstmt.setString(1, searchPattern);
             pstmt.setString(2, searchPattern);

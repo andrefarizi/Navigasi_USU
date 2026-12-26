@@ -40,10 +40,8 @@ import java.util.logging.Logger;
 public class BuildingDAO {
     
     private static final Logger logger = Logger.getLogger(BuildingDAO.class.getName());
-    private final Connection connection;
     
     public BuildingDAO() {
-        this.connection = DatabaseConnection.getInstance().getConnection();
     }
     
     /**
@@ -53,7 +51,8 @@ public class BuildingDAO {
         List<Building> buildings = new ArrayList<>();
         String sql = "SELECT * FROM buildings WHERE is_active = TRUE ORDER BY building_name";
         
-        try (Statement stmt = connection.createStatement();
+        try (Connection connection = DatabaseConnection.getInstance().getConnection();
+             Statement stmt = connection.createStatement();
              ResultSet rs = stmt.executeQuery(sql)) {
             
             while (rs.next()) {
@@ -74,7 +73,8 @@ public class BuildingDAO {
         List<Building> buildings = new ArrayList<>();
         String sql = "SELECT * FROM buildings WHERE building_type = ? AND is_active = TRUE ORDER BY building_name";
         
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getInstance().getConnection();
+             PreparedStatement pstmt = connection.prepareStatement(sql)) {
             pstmt.setString(1, type.getValue());
             
             try (ResultSet rs = pstmt.executeQuery()) {
@@ -96,7 +96,8 @@ public class BuildingDAO {
     public Building getBuildingById(int buildingId) {
         String sql = "SELECT * FROM buildings WHERE building_id = ?";
         
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getInstance().getConnection();
+             PreparedStatement pstmt = connection.prepareStatement(sql)) {
             pstmt.setInt(1, buildingId);
             
             try (ResultSet rs = pstmt.executeQuery()) {
@@ -118,7 +119,8 @@ public class BuildingDAO {
     public Building getBuildingByCode(String buildingCode) {
         String sql = "SELECT * FROM buildings WHERE building_code = ?";
         
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getInstance().getConnection();
+             PreparedStatement pstmt = connection.prepareStatement(sql)) {
             pstmt.setString(1, buildingCode);
             
             try (ResultSet rs = pstmt.executeQuery()) {
@@ -142,7 +144,8 @@ public class BuildingDAO {
                     "description, latitude, longitude, address, floor_count, icon_path, is_active) " +
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         
-        try (PreparedStatement pstmt = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+        try (Connection connection = DatabaseConnection.getInstance().getConnection();
+             PreparedStatement pstmt = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
             pstmt.setString(1, building.getBuildingCode());
             pstmt.setString(2, building.getBuildingName());
             pstmt.setString(3, building.getBuildingType().getValue());
@@ -181,7 +184,8 @@ public class BuildingDAO {
                     "description = ?, latitude = ?, longitude = ?, address = ?, floor_count = ?, " +
                     "icon_path = ?, is_active = ? WHERE building_id = ?";
         
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getInstance().getConnection();
+             PreparedStatement pstmt = connection.prepareStatement(sql)) {
             pstmt.setString(1, building.getBuildingCode());
             pstmt.setString(2, building.getBuildingName());
             pstmt.setString(3, building.getBuildingType().getValue());
@@ -214,7 +218,8 @@ public class BuildingDAO {
     public boolean deleteBuilding(int buildingId) {
         String sql = "UPDATE buildings SET is_active = FALSE WHERE building_id = ?";
         
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getInstance().getConnection();
+             PreparedStatement pstmt = connection.prepareStatement(sql)) {
             pstmt.setInt(1, buildingId);
             
             int affectedRows = pstmt.executeUpdate();
@@ -239,7 +244,8 @@ public class BuildingDAO {
         String sql = "SELECT * FROM buildings WHERE (building_name LIKE ? OR building_code LIKE ?) " +
                     "AND is_active = TRUE ORDER BY building_name";
         
-        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+        try (Connection connection = DatabaseConnection.getInstance().getConnection();
+             PreparedStatement pstmt = connection.prepareStatement(sql)) {
             String searchPattern = "%" + keyword + "%";
             pstmt.setString(1, searchPattern);
             pstmt.setString(2, searchPattern);
