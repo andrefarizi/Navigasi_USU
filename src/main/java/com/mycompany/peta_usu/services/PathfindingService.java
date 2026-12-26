@@ -1,370 +1,385 @@
 package com.mycompany.peta_usu.services;
 
-import com.mycompany.peta_usu.models.Road;
-import com.mycompany.peta_usu.models.RoadClosure;
-import com.mycompany.peta_usu.dao.RoadDAO;
-import com.mycompany.peta_usu.dao.RoadClosureDAO;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.PriorityQueue;
+import java.util.Set;
+import org.jxmapviewer.viewer.GeoPosition;
 
 /**
- * PathfindingService - Algoritma A* untuk mencari rute tercepat
- * Menggunakan database roads untuk pathfinding
+ * PathfindingService - Algoritma A* untuk mencari rute tercepat di jaringan
+ * jalan kampus, dengan menghindari jalan yang ditutup admin.
  * 
  * === 4 PILAR OOP YANG DITERAPKAN ===
  * 
  * 1. ENCAPSULATION (Enkapsulasi):
- *    - Class Node PRIVATE (static inner class), hanya bisa diakses dalam PathfindingService
- *    - Method buildGraph(), astar(), reconstructPath() semuanya PRIVATE
+ *    - Class Entry dan Snap PRIVATE, hanya dipakai di dalam PathfindingService
+ *    - Method astar(), snap(), explore() semuanya PRIVATE
  *    - Tujuan: Sembunyikan detail algoritma A* yang kompleks
- *    - User hanya panggil: findShortestPath() dan terima RouteResult
  * 
  * 2. INHERITANCE (Pewarisan):
- *    - Class Node implements Comparable<Node> (inherit interface)
- *    - Override method compareTo(), equals(), hashCode() dari Object
- *    - Tujuan: Agar Node bisa diurutkan di PriorityQueue
+ *    - Record Entry implements Comparable<Entry> (inherit interface)
+ *    - Tujuan: Agar Entry bisa diurutkan di PriorityQueue
  * 
  * 3. POLYMORPHISM (Polimorfisme):
- *    - Node.compareTo() override untuk sorting berdasarkan fCost (A* algorithm)
- *    - equals() dan hashCode() override untuk Set/Map operations
- *    - haversineDistance() dipanggil dengan parameter berbeda di berbagai tempat
- *    - Tujuan: Satu method, berbagai konteks penggunaan
+ *    - Entry.compareTo() override untuk sorting berdasarkan fCost (A* algorithm)
+ *    - findPath() bekerja untuk kendaraan maupun jalan kaki lewat TravelMode
  * 
  * 4. ABSTRACTION (Abstraksi):
- *    - Service ini ABSTRAKSI dari algoritma A* yang sangat kompleks
- *    - User tidak perlu tahu: Node, Edge, openSet, closedSet, gCost, hCost
- *    - Cukup panggil: findShortestPath(startLat, startLng, endLat, endLng)
- *    - Hasil: RouteResult dengan polyline siap ditampilkan di peta
- *    - Tujuan: Sederhanakan penggunaan pathfinding tanpa tahu detail algoritma
+ *    - Pemanggil tidak perlu tahu: node, edge, gCost, fCost
+ *    - Cukup panggil: findPath(awal, tujuan, mode, aturanJalan, macet)
+ *    - Hasil: Path dengan titik-titik siap ditampilkan di peta
  * 
  * @author PETA_USU Team
  */
 public class PathfindingService {
-    
-    private RoadDAO roadDAO;
-    private RoadClosureDAO closureDAO;
-    
-    public PathfindingService() {
-        this.roadDAO = new RoadDAO();
-        this.closureDAO = new RoadClosureDAO();
+
+    private static final double WALKING_KMH = 5;
+    /** Dipakai heuristik A*: tidak boleh lebih lambat dari jalan tercepat. */
+    private static final double MAX_DRIVING_KMH = 35;
+    /** Jalan pribadi tetap boleh, tetapi hanya bila memang lebih singkat. */
+    private static final double PRIVATE_PENALTY = 1.5;
+
+    private final RoadNetwork network = RoadNetwork.getInstance();
+
+    /** Rute hasil pencarian di jaringan jalan. */
+    public static class Path {
+        public final List<GeoPosition> points = new ArrayList<>();
+        /** ID ruas jaringan untuk tiap potongan garis; ukuran = points.size() - 1 */
+        final List<Integer> edgeIds = new ArrayList<>();
+        public final List<String> roadNames = new ArrayList<>();
+        public double meters;
+        /** Waktu tempuh, sudah memperhitungkan ruas yang diketahui macet */
+        public double seconds;
+        /** Jarak titik awal/tujuan ke jalan terdekat yang bisa dilewati */
+        public double startGapMeters;
+        public double endGapMeters;
     }
-    
-    /**
-     * Node untuk A* algorithm
-     * 
-     * === ENCAPSULATION: Inner class PRIVATE STATIC ===
-     * Hanya PathfindingService yang bisa buat dan akses Node
-     * Class lain tidak bisa lihat atau pakai Node ini
-     * 
-     * === INHERITANCE: Implements Comparable ===
-     * Mewarisi kontrak dari interface Comparable<Node>
-     * Wajib implement method compareTo() untuk sorting
-     */
-    private static class Node implements Comparable<Node> {
-        double lat;
-        double lng;
-        double gCost; // Cost from start
-        double hCost; // Heuristic cost to end
-        double fCost; // gCost + hCost
-        Node parent;
-        Road road; // Road yang digunakan untuk sampai ke node ini
-        
-        public Node(double lat, double lng) {
-            this.lat = lat;
-            this.lng = lng;
-            this.gCost = Double.MAX_VALUE;
-            this.hCost = 0;
-            this.fCost = Double.MAX_VALUE;
-            this.parent = null;
-        }
-        
-        // === POLYMORPHISM: Override compareTo() ===
-        // Ubah perilaku sorting: urutkan berdasarkan fCost (bukan default)
-        // PriorityQueue akan panggil method ini untuk sort Node
+
+    /** Titik yang ditempelkan ke posisi t (0..1) pada sebuah ruas. */
+    private record Snap(RoadNetwork.Edge edge, double t, GeoPosition point, double gap) { }
+
+    // === POLYMORPHISM: Override compareTo() ===
+    // PriorityQueue memakai ini untuk mengambil simpul dengan fCost terkecil
+    private record Entry(int node, double gCost, double fCost) implements Comparable<Entry> {
         @Override
-        public int compareTo(Node other) {
-            return Double.compare(this.fCost, other.fCost);
-        }
-        
-        // === POLYMORPHISM: Override equals() ===
-        // Dua node dianggap sama jika koordinatnya hampir sama (toleransi 0.0001)
-        @Override
-        public boolean equals(Object obj) {
-            if (!(obj instanceof Node)) return false;
-            Node other = (Node) obj;
-            return Math.abs(this.lat - other.lat) < 0.0001 && 
-                   Math.abs(this.lng - other.lng) < 0.0001;
-        }
-        
-        // === POLYMORPHISM: Override hashCode() ===
-        // Custom hash untuk bisa simpan Node di HashSet/HashMap
-        @Override
-        public int hashCode() {
-            return Objects.hash(
-                Math.round(lat * 10000), 
-                Math.round(lng * 10000)
-            );
+        public int compareTo(Entry other) {
+            return Double.compare(fCost, other.fCost);
         }
     }
-    
-    /**
-     * Route result dengan polyline dan total jarak
-     */
-    public static class RouteResult {
-        public List<LatLng> polyline;
-        public List<Road> roadsUsed;
-        public double totalDistanceKm;
-        public int estimatedMinutes;
-        
-        public RouteResult() {
-            this.polyline = new ArrayList<>();
-            this.roadsUsed = new ArrayList<>();
-            this.totalDistanceKm = 0;
-            this.estimatedMinutes = 0;
-        }
-    }
-    
-    public static class LatLng {
-        public double lat;
-        public double lng;
-        
-        public LatLng(double lat, double lng) {
-            this.lat = lat;
-            this.lng = lng;
-        }
-    }
-    
-    /**
-     * Cari rute tercepat dari start ke end menggunakan A* algorithm
-     */
-    public RouteResult findShortestPath(double startLat, double startLng, 
-                                       double endLat, double endLng) {
-        RouteResult result = new RouteResult();
-        
-        // Get all roads dari database
-        List<Road> allRoads = roadDAO.getAllRoads();
-        if (allRoads == null || allRoads.isEmpty()) {
-            System.err.println("No roads found in database");
-            return result;
-        }
-        
-        // Get active closures
-        List<RoadClosure> closures = closureDAO.getActiveClosures();
-        Set<Integer> closedRoadIds = new HashSet<>();
-        if (closures != null) {
-            for (RoadClosure closure : closures) {
-                // Semua jalan yang ditutup tidak bisa dilewati
-                closedRoadIds.add(closure.getRoadId());
-            }
-        }
-        
-        // Filter roads yang tidak closed dan bukan CLOSED type
-        List<Road> availableRoads = new ArrayList<>();
-        for (Road road : allRoads) {
-            // Skip jalan yang ditutup via RoadClosure atau tipe CLOSED
-            if (closedRoadIds.contains(road.getRoadId())) {
-                System.out.println("Skipping closed road: " + road.getRoadName() + " (ID: " + road.getRoadId() + ")");
-                continue;
-            }
-            if (road.getRoadType() == Road.RoadType.CLOSED) {
-                System.out.println("Skipping CLOSED type road: " + road.getRoadName());
-                continue;
-            }
-            availableRoads.add(road);
-        }
-        
-        // Build graph dari roads
-        Map<Node, List<Edge>> graph = buildGraph(availableRoads);
-        
-        // Find closest nodes to start and end
-        Node startNode = findClosestNode(graph.keySet(), startLat, startLng);
-        Node endNode = findClosestNode(graph.keySet(), endLat, endLng);
-        
-        if (startNode == null || endNode == null) {
-            System.err.println("Could not find start or end node in road network");
-            return result;
-        }
-        
-        // Run A* algorithm
-        List<Node> path = astar(graph, startNode, endNode);
-        
-        if (path == null || path.isEmpty()) {
-            System.err.println("No path found");
-            return result;
-        }
-        
-        // Convert path to polyline
-        result.polyline.add(new LatLng(startLat, startLng)); // Start point
-        for (Node node : path) {
-            result.polyline.add(new LatLng(node.lat, node.lng));
-            if (node.road != null) {
-                result.roadsUsed.add(node.road);
-            }
-        }
-        result.polyline.add(new LatLng(endLat, endLng)); // End point
-        
-        // Calculate total distance
-        result.totalDistanceKm = 0;
-        for (int i = 0; i < result.polyline.size() - 1; i++) {
-            LatLng p1 = result.polyline.get(i);
-            LatLng p2 = result.polyline.get(i + 1);
-            result.totalDistanceKm += haversineDistance(p1.lat, p1.lng, p2.lat, p2.lng);
-        }
-        
-        // Estimasi waktu (asumsi jalan kaki 5 km/jam)
-        result.estimatedMinutes = (int) Math.ceil(result.totalDistanceKm / 5.0 * 60);
-        
-        return result;
-    }
-    
-    /**
-     * Build graph dari list of roads
-     */
-    private Map<Node, List<Edge>> buildGraph(List<Road> roads) {
-        Map<Node, List<Edge>> graph = new HashMap<>();
-        
-        for (Road road : roads) {
-            Node startNode = new Node(road.getStartLat(), road.getStartLng());
-            Node endNode = new Node(road.getEndLat(), road.getEndLng());
-            
-            // Add nodes to graph jika belum ada
-            graph.putIfAbsent(startNode, new ArrayList<>());
-            graph.putIfAbsent(endNode, new ArrayList<>());
-            
-            // Calculate distance
-            double distance = haversineDistance(
-                road.getStartLat(), road.getStartLng(),
-                road.getEndLat(), road.getEndLng()
-            );
-            
-            // Add edges based on road type
-            if (road.getRoadType() == Road.RoadType.ONE_WAY || road.isOneWay()) {
-                // One way road (start -> end only)
-                graph.get(startNode).add(new Edge(endNode, distance, road));
-                System.out.println("Added ONE_WAY road: " + road.getRoadName() + " (" + road.getStartLat() + "," + road.getStartLng() + " -> " + road.getEndLat() + "," + road.getEndLng() + ")");
-            } else if (road.getRoadType() == Road.RoadType.TWO_WAY || road.getRoadType() == Road.RoadType.NORMAL) {
-                // Two way road (bidirectional)
-                graph.get(startNode).add(new Edge(endNode, distance, road));
-                graph.get(endNode).add(new Edge(startNode, distance, road));
-                System.out.println("Added TWO_WAY road: " + road.getRoadName() + " (" + road.getStartLat() + "," + road.getStartLng() + " <-> " + road.getEndLat() + "," + road.getEndLng() + ")");
-            }
-        }
-        
-        return graph;
-    }
-    
-    private static class Edge {
-        Node target;
-        double weight;
-        Road road;
-        
-        Edge(Node target, double weight, Road road) {
-            this.target = target;
-            this.weight = weight;
-            this.road = road;
-        }
-    }
-    
-    /**
-     * A* algorithm implementation
-     */
-    private List<Node> astar(Map<Node, List<Edge>> graph, Node start, Node end) {
-        PriorityQueue<Node> openSet = new PriorityQueue<>();
-        Set<Node> closedSet = new HashSet<>();
-        
-        start.gCost = 0;
-        start.hCost = haversineDistance(start.lat, start.lng, end.lat, end.lng);
-        start.fCost = start.hCost;
-        openSet.add(start);
-        
-        while (!openSet.isEmpty()) {
-            Node current = openSet.poll();
-            
-            if (current.equals(end)) {
-                // Path found! Reconstruct path
-                return reconstructPath(current);
-            }
-            
-            closedSet.add(current);
-            
-            // Get neighbors dari graph
-            List<Edge> edges = graph.get(current);
-            if (edges == null) continue;
-            
-            for (Edge edge : edges) {
-                Node neighbor = edge.target;
-                
-                if (closedSet.contains(neighbor)) {
+
+    /** Kondisi pencarian: ruas mana yang boleh dilewati dan berapa biayanya. */
+    private final class Conditions {
+        final TravelMode mode;
+        final boolean[][] blocked;
+        final Map<Integer, TrafficLevel> traffic;
+
+        Conditions(TravelMode mode, List<RoadRestriction> restrictions,
+                Map<Integer, TrafficLevel> traffic) {
+            this.mode = mode;
+            this.traffic = traffic;
+            this.blocked = new boolean[network.edges().size()][2];
+            for (RoadRestriction rule : restrictions) {
+                boolean oneWay = rule.getType() == RoadRestriction.Type.ONE_WAY;
+                if (oneWay && mode == TravelMode.WALKING) {
                     continue;
                 }
-                
-                double tentativeGCost = current.gCost + edge.weight;
-                
-                if (tentativeGCost < neighbor.gCost) {
-                    neighbor.parent = current;
-                    neighbor.road = edge.road;
-                    neighbor.gCost = tentativeGCost;
-                    neighbor.hCost = haversineDistance(neighbor.lat, neighbor.lng, end.lat, end.lng);
-                    neighbor.fCost = neighbor.gCost + neighbor.hCost;
-                    
-                    if (!openSet.contains(neighbor)) {
-                        openSet.add(neighbor);
+                for (RoadNetwork.Edge edge : network.edges()) {
+                    // Jalur kembar yang arahnya sudah pasti di peta tidak perlu diatur ulang
+                    if (oneWay && edge.oneWay != 0) {
+                        continue;
+                    }
+                    boolean[] blocks = rule.blocks(network.node(edge.from), network.node(edge.to));
+                    blocked[edge.id][0] |= blocks[0];
+                    blocked[edge.id][1] |= blocks[1];
+                }
+            }
+        }
+
+        boolean allows(RoadNetwork.Edge edge, boolean forward) {
+            return edge.allows(mode, forward) && !blocked[edge.id][forward ? 0 : 1];
+        }
+
+        double seconds(RoadNetwork.Edge edge, double meters) {
+            if (mode == TravelMode.WALKING) {
+                return meters / (WALKING_KMH / 3.6);
+            }
+            return meters / (edge.speedKmh / 3.6)
+                * traffic.getOrDefault(edge.id, TrafficLevel.UNKNOWN).getSlowdown();
+        }
+
+        double cost(RoadNetwork.Edge edge, double meters) {
+            boolean penalized = mode == TravelMode.DRIVING && edge.privateAccess;
+            return seconds(edge, meters) * (penalized ? PRIVATE_PENALTY : 1);
+        }
+
+        double maxMetersPerSecond() {
+            return (mode == TravelMode.WALKING ? WALKING_KMH : MAX_DRIVING_KMH) / 3.6;
+        }
+    }
+
+    /**
+     * Cari rute tercepat dengan algoritma A*.
+     *
+     * @param restrictions jalan yang ditutup / satu arah menurut admin
+     * @param traffic kondisi lalu lintas per ID ruas (boleh kosong)
+     * @return rute, atau null jika tidak ada jalan yang bisa dilewati
+     */
+    public Path findPath(GeoPosition start, GeoPosition end, TravelMode mode,
+            List<RoadRestriction> restrictions, Map<Integer, TrafficLevel> traffic) {
+        Conditions conditions = new Conditions(mode, restrictions, traffic);
+
+        // Mulai dari ruas yang punya jalan keluar, bukan potongan terisolasi atau
+        // ruas satu arah yang buntu
+        Snap from = snap(start, conditions, nodesWithExit(conditions), true);
+        if (from == null) {
+            return null;
+        }
+        // Tujuan ditempelkan ke jalan terdekat yang BENAR-BENAR bisa dicapai
+        Snap to = snap(end, conditions, reachableFrom(from, conditions), false);
+        return to == null ? null : astar(from, to, conditions);
+    }
+
+    private Path astar(Snap from, Snap to, Conditions c) {
+        int size = network.nodeCount();
+        double[] gCost = new double[size];
+        int[] parentNode = new int[size];
+        RoadNetwork.Edge[] parentEdge = new RoadNetwork.Edge[size];
+        boolean[] closed = new boolean[size];
+        Arrays.fill(gCost, Double.MAX_VALUE);
+        Arrays.fill(parentNode, -1);
+        PriorityQueue<Entry> open = new PriorityQueue<>();
+
+        double best = Double.MAX_VALUE;
+        int bestNode = -1;
+        boolean direct = false;
+
+        // Awal dan tujuan di ruas yang sama
+        if (from.edge.id == to.edge.id && c.allows(from.edge, to.t >= from.t)) {
+            best = c.cost(from.edge, Math.abs(to.t - from.t) * from.edge.meters);
+            direct = true;
+        }
+        if (c.allows(from.edge, true)) {
+            relax(from.edge.to, c.cost(from.edge, (1 - from.t) * from.edge.meters),
+                gCost, open, to.point, c);
+        }
+        if (c.allows(from.edge, false)) {
+            relax(from.edge.from, c.cost(from.edge, from.t * from.edge.meters),
+                gCost, open, to.point, c);
+        }
+
+        while (!open.isEmpty()) {
+            Entry current = open.poll();
+            if (current.fCost >= best) {
+                break; // Tidak ada lagi yang bisa lebih cepat
+            }
+            int node = current.node;
+            if (closed[node]) {
+                continue;
+            }
+            closed[node] = true;
+
+            // Bisa langsung ke tujuan dari ujung ruas ini?
+            double finish = Double.MAX_VALUE;
+            if (node == to.edge.from && c.allows(to.edge, true)) {
+                finish = gCost[node] + c.cost(to.edge, to.t * to.edge.meters);
+            }
+            if (node == to.edge.to && c.allows(to.edge, false)) {
+                finish = Math.min(finish,
+                    gCost[node] + c.cost(to.edge, (1 - to.t) * to.edge.meters));
+            }
+            if (finish < best) {
+                best = finish;
+                bestNode = node;
+                direct = false;
+            }
+
+            for (RoadNetwork.Edge edge : network.edgesAt(node)) {
+                int neighbor = edge.other(node);
+                if (closed[neighbor] || !c.allows(edge, node == edge.from)) {
+                    continue;
+                }
+                double cost = gCost[node] + c.cost(edge, edge.meters);
+                if (relax(neighbor, cost, gCost, open, to.point, c)) {
+                    parentNode[neighbor] = node;
+                    parentEdge[neighbor] = edge;
+                }
+            }
+        }
+
+        if (bestNode < 0 && !direct) {
+            return null;
+        }
+        return reconstructPath(from, to, direct ? -1 : bestNode, parentNode, parentEdge, c);
+    }
+
+    private boolean relax(int node, double cost, double[] gCost,
+            PriorityQueue<Entry> open, GeoPosition goal, Conditions c) {
+        if (cost >= gCost[node]) {
+            return false;
+        }
+        gCost[node] = cost;
+        double hCost = GeoUtils.distance(network.node(node), goal) / c.maxMetersPerSecond();
+        open.add(new Entry(node, cost, cost + hCost));
+        return true;
+    }
+
+    private Path reconstructPath(Snap from, Snap to, int lastNode,
+            int[] parentNode, RoadNetwork.Edge[] parentEdge, Conditions c) {
+        Path path = new Path();
+        path.startGapMeters = from.gap;
+        path.endGapMeters = to.gap;
+        path.points.add(from.point);
+
+        if (lastNode >= 0) {
+            List<Integer> nodes = new ArrayList<>();
+            for (int node = lastNode; node >= 0; node = parentNode[node]) {
+                nodes.add(node);
+            }
+            Collections.reverse(nodes);
+            append(path, from.edge, network.node(nodes.get(0)), c);
+            for (int i = 1; i < nodes.size(); i++) {
+                append(path, parentEdge[nodes.get(i)], network.node(nodes.get(i)), c);
+            }
+        }
+        append(path, to.edge, to.point, c);
+        return path;
+    }
+
+    private void append(Path path, RoadNetwork.Edge edge, GeoPosition point, Conditions c) {
+        double meters = GeoUtils.distance(path.points.get(path.points.size() - 1), point);
+        if (meters < 0.01) {
+            return;
+        }
+        path.points.add(point);
+        path.edgeIds.add(edge.id);
+        path.meters += meters;
+        path.seconds += c.seconds(edge, meters);
+        if (!edge.name.isEmpty() && !path.roadNames.contains(edge.name)) {
+            path.roadNames.add(edge.name);
+        }
+    }
+
+    /**
+     * Tempelkan posisi ke ruas terdekat di antara kandidat.
+     *
+     * @param departing true untuk titik awal (ujung ruas yang DITUJU harus kandidat),
+     *                  false untuk tujuan (ujung ruas ASAL harus kandidat)
+     */
+    private Snap snap(GeoPosition position, Conditions c, Set<Integer> candidateNodes,
+            boolean departing) {
+        Snap best = null;
+        for (RoadNetwork.Edge edge : network.edges()) {
+            boolean forward = c.allows(edge, true)
+                && candidateNodes.contains(departing ? edge.to : edge.from);
+            boolean backward = c.allows(edge, false)
+                && candidateNodes.contains(departing ? edge.from : edge.to);
+            if (!forward && !backward) {
+                continue;
+            }
+            GeoPosition a = network.node(edge.from);
+            GeoPosition b = network.node(edge.to);
+            double t = Math.max(0, Math.min(1, GeoUtils.project(position, a, b)));
+            GeoPosition point = GeoUtils.interpolate(a, b, t);
+            double gap = GeoUtils.distance(position, point);
+            if (best == null || gap < best.gap) {
+                best = new Snap(edge, t, point, gap);
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Semua simpul yang punya jalan keluar ke jaringan utama, yaitu kelompok simpul
+     * terbesar yang saling terhubung bolak-balik menurut arah jalan.
+     */
+    private Set<Integer> nodesWithExit(Conditions c) {
+        boolean[] visited = new boolean[network.nodeCount()];
+        int largest = 0;
+        Set<Integer> result = Set.of();
+        for (int seed = 0; seed < visited.length && largest <= visited.length / 2; seed++) {
+            if (visited[seed]) {
+                continue;
+            }
+            Set<Integer> exits = explore(List.of(seed), c, false);
+            Set<Integer> group = explore(List.of(seed), c, true);
+            group.retainAll(exits);
+            for (int node : group) {
+                visited[node] = true;
+            }
+            if (group.size() > largest) {
+                largest = group.size();
+                result = exits;
+            }
+        }
+        return result;
+    }
+
+    /** Semua simpul yang bisa dicapai dari titik awal, mematuhi arah jalan. */
+    private Set<Integer> reachableFrom(Snap from, Conditions c) {
+        List<Integer> seeds = new ArrayList<>();
+        if (c.allows(from.edge, true)) {
+            seeds.add(from.edge.to);
+        }
+        if (c.allows(from.edge, false)) {
+            seeds.add(from.edge.from);
+        }
+        return explore(seeds, c, true);
+    }
+
+    /**
+     * Telusuri jaringan mematuhi arah jalan.
+     *
+     * @param outward true: simpul yang bisa DICAPAI dari seeds;
+     *                false: simpul yang bisa MENCAPAI seeds
+     */
+    private Set<Integer> explore(List<Integer> seeds, Conditions c, boolean outward) {
+        Set<Integer> reached = new HashSet<>(seeds);
+        List<Integer> stack = new ArrayList<>(seeds);
+        while (!stack.isEmpty()) {
+            int node = stack.remove(stack.size() - 1);
+            for (RoadNetwork.Edge edge : network.edgesAt(node)) {
+                boolean forward = (node == edge.from) == outward;
+                if (c.allows(edge, forward) && reached.add(edge.other(node))) {
+                    stack.add(edge.other(node));
+                }
+            }
+        }
+        return reached;
+    }
+
+    /**
+     * Terapkan kondisi lalu lintas dari rute Google ke ruas jaringan yang berimpit,
+     * supaya A* bisa menghindari ruas yang macet.
+     */
+    void readTraffic(List<GeoPosition> points, List<TrafficLevel> levels,
+            Map<Integer, TrafficLevel> target) {
+        for (TrafficLevel level : new TrafficLevel[] {
+                TrafficLevel.NORMAL, TrafficLevel.SLOW, TrafficLevel.JAM}) {
+            int i = 0;
+            while (i < levels.size()) {
+                if (levels.get(i) != level) {
+                    i++;
+                    continue;
+                }
+                int from = i;
+                while (i < levels.size() && levels.get(i) == level) {
+                    i++;
+                }
+                RoadRestriction stretch = new RoadRestriction("",
+                    RoadRestriction.Type.ONE_WAY, points.subList(from, i + 1));
+                for (RoadNetwork.Edge edge : network.edges()) {
+                    // blocks()[1] = ruas searah dengan rute Google
+                    boolean[] match = stretch.blocks(network.node(edge.from), network.node(edge.to));
+                    if (match[0] || match[1]) {
+                        target.merge(edge.id, level, (a, b) -> a.compareTo(b) >= 0 ? a : b);
                     }
                 }
             }
         }
-        
-        // No path found
-        return null;
-    }
-    
-    /**
-     * Reconstruct path dari end ke start
-     */
-    private List<Node> reconstructPath(Node end) {
-        List<Node> path = new ArrayList<>();
-        Node current = end;
-        
-        while (current != null) {
-            path.add(0, current); // Add at beginning
-            current = current.parent;
-        }
-        
-        return path;
-    }
-    
-    /**
-     * Find closest node in set to given coordinates
-     */
-    private Node findClosestNode(Set<Node> nodes, double lat, double lng) {
-        Node closest = null;
-        double minDistance = Double.MAX_VALUE;
-        
-        for (Node node : nodes) {
-            double distance = haversineDistance(node.lat, node.lng, lat, lng);
-            if (distance < minDistance) {
-                minDistance = distance;
-                closest = node;
-            }
-        }
-        
-        return closest;
-    }
-    
-    /**
-     * Calculate haversine distance between two points (in kilometers)
-     */
-    private double haversineDistance(double lat1, double lon1, double lat2, double lon2) {
-        final double R = 6371.0; // Earth radius in kilometers
-        
-        double dLat = Math.toRadians(lat2 - lat1);
-        double dLon = Math.toRadians(lon2 - lon1);
-        
-        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-                   Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) *
-                   Math.sin(dLon / 2) * Math.sin(dLon / 2);
-        
-        double c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        
-        return R * c;
     }
 }
