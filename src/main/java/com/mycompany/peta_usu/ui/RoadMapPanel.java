@@ -2,7 +2,10 @@ package com.mycompany.peta_usu.ui;
 
 import com.mycompany.peta_usu.dao.*;
 import com.mycompany.peta_usu.models.*;
+import com.mycompany.peta_usu.services.CampusArea;
+import com.mycompany.peta_usu.services.GeoUtils;
 import com.mycompany.peta_usu.services.GoogleMapsRoadService;
+import com.mycompany.peta_usu.utils.MapRefreshUtil;
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
@@ -45,6 +48,9 @@ import java.awt.geom.Point2D;
  * @author PETA_USU Team
  */
 public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.JPanel
+    private static final Color CLOSED_COLOR = new Color(0xD32F2F);
+    private static final Color TEMPORARY_COLOR = new Color(0xFB8C00);
+    private static final Color ONE_WAY_COLOR = new Color(0x3949AB);
     
     // ========== ENCAPSULATION: Database & Services PRIVATE ==========
     private RoadDAO roadDAO;                      // ← PRIVATE: Database access
@@ -90,11 +96,19 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         
         initComponents();
         loadRoads();
+        // Data bisa berubah dari menu lain, jadi muat ulang setiap panel dibuka
+        addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentShown(java.awt.event.ComponentEvent e) {
+                loadRoads();
+            }
+        });
     }
     
     private void initComponents() {
-        setLayout(new BorderLayout(10, 10));
-        setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        setLayout(new BorderLayout(0, 16));
+        setBackground(UiTheme.BACKGROUND);
+        setBorder(BorderFactory.createEmptyBorder(24, 26, 20, 26));
         
         // Top panel - Title
         JPanel topPanel = createTopPanel();
@@ -104,34 +118,26 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
         splitPane.setLeftComponent(createMapPanel());
         splitPane.setRightComponent(createTablePanel());
-        splitPane.setDividerLocation(650);
+        splitPane.setDividerLocation(530);
+        splitPane.setResizeWeight(0.6);
+        splitPane.setBorder(null);
         add(splitPane, BorderLayout.CENTER);
         
-        // Bottom panel - Status
-        JPanel bottomPanel = createBottomPanel();
-        add(bottomPanel, BorderLayout.SOUTH);
     }
     
     private JPanel createTopPanel() {
-        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 5));
-        panel.setBackground(new Color(56, 136, 96)); // USU Green
-        
-        JLabel lblTitle = new JLabel("🛣️ Peta Jalan Kampus");
-        lblTitle.setFont(new Font("Arial", Font.BOLD, 18));
-        lblTitle.setForeground(Color.WHITE);
-        panel.add(lblTitle);
-        
-        return panel;
+        return UiTheme.pageHeader("Peta Jalan",
+            "Klik jalan di peta atau tabel, lalu ambil bentuk jalannya atau atur penutupannya.");
     }
     
     private JPanel createMapPanel() {
         JPanel panel = new JPanel(new BorderLayout());
-        panel.setBorder(BorderFactory.createTitledBorder("Peta Jalan USU"));
+        panel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 8));
         
         // Initialize JXMapViewer with Google Maps
         mapViewer = new JXMapViewer();
         // ========== POLYMORPHISM: Anonymous TileFactoryInfo ==========
-        TileFactoryInfo info = new TileFactoryInfo(0, 17, 17, 256, true, true,
+        TileFactoryInfo info = new TileFactoryInfo(0, 19, 19, 256, true, true,
                 "http://mt0.google.com/vt/lyrs=m", "x", "y", "z") {
             @Override  // ← POLYMORPHISM: Override getTileUrl untuk Google Maps tiles
             public String getTileUrl(int x, int y, int zoom) {
@@ -144,8 +150,8 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         mapViewer.setTileFactory(tileFactory);
         
         // Set center ke USU
-        GeoPosition usuCenter = new GeoPosition(3.5651891, 98.6566015);
-        mapViewer.setZoom(5); // Zoom level untuk kampus (lebih dekat)
+        GeoPosition usuCenter = CampusArea.getInstance().getCenter();
+        mapViewer.setZoom(3); // Zoom level untuk kampus (lebih dekat)
         mapViewer.setAddressLocation(usuCenter);
         
         // Add mouse wheel zoom
@@ -156,7 +162,6 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         mapViewer.setOverlayPainter(new Painter<JXMapViewer>() {
             @Override  // ← POLYMORPHISM: Override paint untuk draw roads
             public void paint(Graphics2D g, JXMapViewer map, int width, int height) {
-                System.out.println("🖌️ OVERLAY PAINTER CALLED!");
                 g = (Graphics2D) g.create();
                 
                 // Enable anti-aliasing
@@ -179,10 +184,10 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
                 // Draw draggable markers saat adding/editing road
                 if (RoadMapPanel.this.isAddingRoad || RoadMapPanel.this.isEditingRoadPosition) {
                     if (RoadMapPanel.this.startMarker != null) {
-                        drawDraggableMarker(g, map, RoadMapPanel.this.startMarker, "START", new Color(76, 175, 80)); // Green
+                        drawDraggableMarker(g, map, RoadMapPanel.this.startMarker, "START", UiTheme.GREEN); // Green
                     }
                     if (RoadMapPanel.this.endMarker != null) {
-                        drawDraggableMarker(g, map, RoadMapPanel.this.endMarker, "END", new Color(244, 67, 54)); // Red
+                        drawDraggableMarker(g, map, RoadMapPanel.this.endMarker, "END", UiTheme.DANGER); // Red
                     }
                     
                     // Draw line between markers
@@ -220,13 +225,13 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
                         
                         String distText = String.format("%.2f km", distance);
                         g.setColor(Color.WHITE);
-                        g.setFont(new Font("Arial", Font.BOLD, 12));
+                        g.setFont(UiTheme.font(Font.BOLD, 12));
                         FontMetrics fm = g.getFontMetrics();
                         int textWidth = fm.stringWidth(distText);
                         g.fillRect(midX - textWidth/2 - 3, midY - fm.getHeight()/2 - 2, 
                             textWidth + 6, fm.getHeight() + 4);
                         g.setColor(selectedRoadType == Road.RoadType.CLOSED ? 
-                            new Color(244, 67, 54) : new Color(66, 133, 244));
+                            UiTheme.DANGER : UiTheme.INFO);
                         g.drawString(distText, midX - textWidth/2, midY + fm.getAscent()/2);
                     }
                 }
@@ -262,10 +267,10 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
                     
                     // Draw markers
                     if (startMarker != null) {
-                        drawMarkerOnOverlay(g, mapViewer, startMarker, "START", new Color(76, 175, 80), rect);
+                        drawMarkerOnOverlay(g, mapViewer, startMarker, "START", UiTheme.GREEN, rect);
                     }
                     if (endMarker != null) {
-                        drawMarkerOnOverlay(g, mapViewer, endMarker, "END", new Color(244, 67, 54), rect);
+                        drawMarkerOnOverlay(g, mapViewer, endMarker, "END", UiTheme.DANGER, rect);
                     }
                     
                     g.dispose();
@@ -295,18 +300,15 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
                 Point mapPoint = SwingUtilities.convertPoint(markerOverlay, e.getPoint(), mapViewer);
                 GeoPosition clickPos = mapViewer.convertPointToGeoPosition(mapPoint);
                 
-                System.out.println("🖱️ CLICK: overlay=" + e.getPoint() + " -> map=" + mapPoint + " -> geo=(" + String.format("%.6f, %.6f", clickPos.getLatitude(), clickPos.getLongitude()) + ")");
                 
                 // Check if clicking near markers (with larger hit zone for easier grabbing)
                 if (startMarker != null && isNearMarker(clickPos, startMarker)) {
                     draggedMarkerRef = startMarker;
                     lastDragPoint = mapPoint;
-                    System.out.println("🟢 START GRABBED at: " + String.format("%.6f, %.6f", startMarker.getLatitude(), startMarker.getLongitude()));
                     e.consume(); // Don't pass to map
                 } else if (endMarker != null && isNearMarker(clickPos, endMarker)) {
                     draggedMarkerRef = endMarker;
                     lastDragPoint = mapPoint;
-                    System.out.println("🔴 END GRABBED at: " + String.format("%.6f, %.6f", endMarker.getLatitude(), endMarker.getLongitude()));
                     e.consume(); // Don't pass to map
                 } else {
                     // Not clicking marker, pass to map for pan
@@ -327,14 +329,12 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
                         startMarker = newPos;
                         draggedMarkerRef = startMarker; // Update reference
                         if (lastDragPoint == null || mapPoint.distance(lastDragPoint) > 5) {
-                            System.out.println("🟢 DRAGGING: " + String.format("%.6f, %.6f", newPos.getLatitude(), newPos.getLongitude()));
                             lastDragPoint = mapPoint;
                         }
                     } else if (draggedMarkerRef == endMarker) {
                         endMarker = newPos;
                         draggedMarkerRef = endMarker; // Update reference
                         if (lastDragPoint == null || mapPoint.distance(lastDragPoint) > 5) {
-                            System.out.println("🔴 DRAGGING: " + String.format("%.6f, %.6f", newPos.getLatitude(), newPos.getLongitude()));
                             lastDragPoint = mapPoint;
                         }
                     }
@@ -360,10 +360,8 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
                     // Save final position
                     if (draggedMarkerRef == startMarker) {
                         startMarker = finalPos;
-                        System.out.println("✅ START RELEASED at: " + String.format("%.6f, %.6f", finalPos.getLatitude(), finalPos.getLongitude()));
                     } else if (draggedMarkerRef == endMarker) {
                         endMarker = finalPos;
-                        System.out.println("✅ END RELEASED at: " + String.format("%.6f, %.6f", finalPos.getLatitude(), finalPos.getLongitude()));
                     }
                     
                     draggedMarkerRef = null;
@@ -417,19 +415,21 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
     private JPanel createLegendPanel() {
         JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 15, 5));
         panel.setBackground(Color.WHITE);
-        panel.setBorder(BorderFactory.createTitledBorder("Legenda"));
+        panel.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
         
         // Normal road
-        panel.add(createLegendItem(Color.BLACK, "Jalan Normal"));
+        panel.add(createLegendItem(Color.BLACK, "Normal"));
         
         // Closed road
-        panel.add(createLegendItem(Color.RED, "Jalan Tertutup"));
+        panel.add(createLegendItem(CLOSED_COLOR, "Ditutup"));
+        
+        panel.add(createLegendItem(TEMPORARY_COLOR, "Sementara"));
         
         // One-way
-        panel.add(createLegendItem(new Color(0, 100, 200), "→ Satu Arah"));
+        panel.add(createLegendItem(ONE_WAY_COLOR, "Satu arah"));
         
         // Two-way
-        panel.add(createLegendItem(new Color(0, 150, 0), "↔ Dua Arah"));
+        panel.add(createLegendItem(new Color(34, 139, 34), "Dua arah"));
         
         return panel;
     }
@@ -452,7 +452,7 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
     
     private JPanel createTablePanel() {
         JPanel panel = new JPanel(new BorderLayout(5, 5));
-        panel.setBorder(BorderFactory.createTitledBorder("Daftar Jalan"));
+        panel.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 0));
         
         // Table
         String[] columns = {"ID", "Nama Jalan", "Tipe", "Jarak (m)", "Status"};
@@ -467,6 +467,11 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         roadsTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         roadsTable.getTableHeader().setReorderingAllowed(false);
         
+        int[] widths = {35, 130, 110, 75, 110};
+        for (int i = 0; i < widths.length; i++) {
+            roadsTable.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
+        }
+        
         JScrollPane scrollPane = new JScrollPane(roadsTable);
         panel.add(scrollPane, BorderLayout.CENTER);
         
@@ -476,25 +481,25 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         // Baris 1 - CRUD buttons
         JPanel buttonsRow1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 5));
         
-        btnAddRoad = new JButton("➕ Tambah Jalan");
-        btnAddRoad.setBackground(new Color(76, 175, 80));
+        btnAddRoad = new JButton("Tambah Jalan");
+        btnAddRoad.setBackground(UiTheme.GREEN);
         btnAddRoad.setForeground(Color.WHITE);
         btnAddRoad.setFocusPainted(false);
         btnAddRoad.addActionListener(e -> showAddRoadDialog());
         
-        btnEditRoad = new JButton("✏️ Edit");
-        btnEditRoad.setBackground(new Color(33, 150, 243));
+        btnEditRoad = new JButton("Edit");
+        btnEditRoad.setBackground(UiTheme.INFO);
         btnEditRoad.setForeground(Color.WHITE);
         btnEditRoad.setFocusPainted(false);
         btnEditRoad.addActionListener(e -> editSelectedRoad());
         
-        btnDeleteRoad = new JButton("🗑️ Hapus");
-        btnDeleteRoad.setBackground(new Color(244, 67, 54));
+        btnDeleteRoad = new JButton("Hapus");
+        btnDeleteRoad.setBackground(UiTheme.DANGER);
         btnDeleteRoad.setForeground(Color.WHITE);
         btnDeleteRoad.setFocusPainted(false);
         btnDeleteRoad.addActionListener(e -> deleteSelectedRoad());
         
-        btnRefresh = new JButton("🔄 Refresh");
+        btnRefresh = new JButton("Muat Ulang");
         btnRefresh.setFocusPainted(false);
         btnRefresh.addActionListener(e -> loadRoads());
         
@@ -506,16 +511,15 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         // Baris 2 - Google Maps & Closure buttons
         JPanel buttonsRow2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 5));
         
-        btnFetchGoogleMaps = new JButton("🗺️ Fetch dari Google Maps");
-        btnFetchGoogleMaps.setBackground(new Color(66, 133, 244)); // Google Blue
+        btnFetchGoogleMaps = new JButton("Ambil Bentuk Jalan");
+        btnFetchGoogleMaps.setBackground(UiTheme.INFO); // Google Blue
         btnFetchGoogleMaps.setForeground(Color.WHITE);
         btnFetchGoogleMaps.setFocusPainted(false);
-        btnFetchGoogleMaps.setFont(new Font("Arial", Font.BOLD, 12));
-        btnFetchGoogleMaps.setToolTipText("Ambil polyline dan nama jalan dari Google Maps API");
+        btnFetchGoogleMaps.setToolTipText("Isi bentuk, nama, dan jarak jalan dari data peta");
         btnFetchGoogleMaps.addActionListener(e -> fetchGoogleMapsData());
         
-        btnSetClosure = new JButton("🚧 Penutupan Jalan");
-        btnSetClosure.setBackground(new Color(255, 152, 0));
+        btnSetClosure = new JButton("Penutupan Jalan");
+        btnSetClosure.setBackground(UiTheme.WARNING);
         btnSetClosure.setForeground(Color.WHITE);
         btnSetClosure.setFocusPainted(false);
         btnSetClosure.addActionListener(e -> setRoadClosure());
@@ -531,24 +535,6 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         
         buttonsContainer.add(buttonsCombined, BorderLayout.CENTER);
         panel.add(buttonsContainer, BorderLayout.SOUTH);
-        
-        return panel;
-    }
-    
-    private JPanel createBottomPanel() {
-        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        panel.setBorder(BorderFactory.createEtchedBorder());
-        panel.setBackground(new Color(240, 248, 255)); // Light blue background
-        
-        JLabel lblInfo = new JLabel(
-            "<html>" +
-            "<b>📍 Tips:</b> " +
-            "Pilih jalan → Klik <b>'🗺️ Fetch dari Google Maps'</b> untuk mendapatkan rute sebenarnya | " +
-            "Klik <b>'🚧 Atur Penutupan'</b> untuk tutup jalan (akan tampil MERAH di peta)" +
-            "</html>"
-        );
-        lblInfo.setFont(new Font("Arial", Font.PLAIN, 11));
-        panel.add(lblInfo);
         
         return panel;
     }
@@ -569,16 +555,23 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         tableModel.setRowCount(0);
         if (allRoads != null) {
             for (Road road : allRoads) {
-                String status = "Normal";
-                if (activeClosures.containsKey(road.getRoadId())) {
-                    RoadClosure closure = activeClosures.get(road.getRoadId());
-                    status = closure.getClosureType().toString();
+                RoadClosure closure = activeClosures.get(road.getRoadId());
+                String status = road.getRoadType() == Road.RoadType.CLOSED ? "Ditutup" : "Normal";
+                if (closure != null) {
+                    status = switch (closure.getClosureType()) {
+                        case TEMPORARY -> "Ditutup sementara";
+                        case PERMANENT -> "Ditutup permanen";
+                        case ONE_WAY -> "Satu arah";
+                    };
+                    if (!closure.isCurrentlyActive()) {
+                        status += " (terjadwal)";
+                    }
                 }
                 
                 tableModel.addRow(new Object[]{
                     road.getRoadId(),
                     road.getRoadName(),
-                    road.getRoadType(),
+                    road.getRoadType().getDisplayName(),
                     String.format("%.0f", road.getDistance()),
                     status
                 });
@@ -587,10 +580,11 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         
         // Repaint map dengan roads
         repaintRoadsOnMap();
+        MapRefreshUtil.refreshRoads();
     }
     
     private void repaintRoadsOnMap() {
-        if (allRoads == null || allRoads.isEmpty()) {
+        if (allRoads == null) {
             return;
         }
         
@@ -607,15 +601,15 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
                     
                     // Check if road type is CLOSED
                     if (road.getRoadType() == Road.RoadType.CLOSED) {
-                        roadColor = new Color(220, 20, 60); // Red untuk jalan tertutup
+                        roadColor = CLOSED_COLOR; // Red untuk jalan tertutup
                         strokeWidth = 5; // Lebih tebal untuk jalan tertutup
                     } else if (activeClosures.containsKey(road.getRoadId())) {
                         RoadClosure closure = activeClosures.get(road.getRoadId());
                         if (closure.getClosureType() == RoadClosure.ClosureType.PERMANENT) {
-                            roadColor = new Color(220, 20, 60); // Red untuk jalan tertutup
+                            roadColor = CLOSED_COLOR; // Red untuk jalan tertutup
                             strokeWidth = 5; // Lebih tebal untuk jalan tertutup
                         } else if (closure.getClosureType() == RoadClosure.ClosureType.TEMPORARY) {
-                            roadColor = new Color(255, 140, 0); // Orange
+                            roadColor = TEMPORARY_COLOR; // Orange
                         }
                     }
                     
@@ -624,7 +618,7 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
                     if (road.getRoadType() == Road.RoadType.ONE_WAY) {
                         // One way road - dashed line
                         if (road.getRoadType() != Road.RoadType.CLOSED && !activeClosures.containsKey(road.getRoadId())) {
-                            roadColor = new Color(0, 100, 200); // Blue hanya jika tidak tertutup
+                            roadColor = ONE_WAY_COLOR; // Blue hanya jika tidak tertutup
                         }
                         stroke = new BasicStroke(strokeWidth, BasicStroke.CAP_ROUND, 
                             BasicStroke.JOIN_ROUND, 0, new float[]{10, 5}, 0);
@@ -756,7 +750,7 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
             }
         };
         
-        mapViewer.setOverlayPainter(roadPainter);
+        mapViewer.setOverlayPainter(CampusOutline.under(roadPainter));
         mapViewer.repaint();
     }
     
@@ -764,45 +758,7 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
      * Decode Google Maps polyline
      */
     private List<GeoPosition> decodePolyline(String encoded) {
-        List<GeoPosition> poly = new ArrayList<>();
-        int index = 0;
-        int len = encoded.length();
-        int lat = 0;
-        int lng = 0;
-        
-        while (index < len) {
-            int b;
-            int shift = 0;
-            int result = 0;
-            
-            do {
-                b = encoded.charAt(index++) - 63;
-                result |= (b & 0x1f) << shift;
-                shift += 5;
-            } while (b >= 0x20);
-            
-            int dlat = ((result & 1) != 0 ? ~(result >> 1) : (result >> 1));
-            lat += dlat;
-            
-            shift = 0;
-            result = 0;
-            
-            do {
-                b = encoded.charAt(index++) - 63;
-                result |= (b & 0x1f) << shift;
-                shift += 5;
-            } while (b >= 0x20);
-            
-            int dlng = ((result & 1) != 0 ? ~(result >> 1) : (result >> 1));
-            lng += dlng;
-            
-            double latitude = lat / 1E5;
-            double longitude = lng / 1E5;
-            
-            poly.add(new GeoPosition(latitude, longitude));
-        }
-        
-        return poly;
+        return GeoUtils.decodePolyline(encoded);
     }
     
     /**
@@ -835,6 +791,18 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         g.fillPolygon(xPoints, yPoints, 3);
     }
     
+    private static final double SELECT_RADIUS_METERS = 40;
+    
+    private double distanceToRoad(GeoPosition point, Road road) {
+        List<GeoPosition> line = List.of(
+            new GeoPosition(road.getStartLat(), road.getStartLng()),
+            new GeoPosition(road.getEndLat(), road.getEndLng()));
+        if (road.getPolylinePoints() != null && !road.getPolylinePoints().isEmpty()) {
+            line = decodePolyline(road.getPolylinePoints());
+        }
+        return GeoUtils.distanceToLine(point, line);
+    }
+    
     /**
      * Select nearest road to clicked position
      */
@@ -847,15 +815,9 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         Road nearest = null;
         
         for (Road road : allRoads) {
-            // Calculate distance to road (simplified: distance to midpoint)
-            double midLat = (road.getStartLat() + road.getEndLat()) / 2;
-            double midLng = (road.getStartLng() + road.getEndLng()) / 2;
-            
-            double distance = Math.sqrt(
-                Math.pow(lat - midLat, 2) + Math.pow(lng - midLng, 2)
-            );
-            
-            if (distance < minDistance && distance < 0.001) { // Threshold
+            // Jarak ke garis jalan, jadi klik di ujung jalan pun terpilih
+            double distance = distanceToRoad(new GeoPosition(lat, lng), road);
+            if (distance < minDistance && distance < SELECT_RADIUS_METERS) {
                 minDistance = distance;
                 nearest = road;
             }
@@ -878,7 +840,7 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
             JOptionPane.showMessageDialog(this,
                 "Jalan dipilih: " + nearest.getRoadName() + "\n" +
                 "Tipe: " + nearest.getRoadType() + "\n" +
-                "Klik 'Atur Penutupan' untuk mengubah status",
+                "Klik 'Penutupan Jalan' untuk mengubah status",
                 "Jalan Terpilih",
                 JOptionPane.INFORMATION_MESSAGE);
         }
@@ -887,9 +849,6 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
     private void showAddRoadDialog() {
         // Aktifkan mode drag marker
         isAddingRoad = true;
-        System.out.println("========================================");
-        System.out.println("🗺️ MODE TAMBAH JALAN AKTIF");
-        System.out.println("========================================");
         
         // Set default posisi 2 marker di tengah peta
         GeoPosition center = mapViewer.getCenterPosition();
@@ -899,9 +858,6 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         startMarker = new GeoPosition(center.getLatitude() + offsetLat, center.getLongitude() - offsetLng);
         endMarker = new GeoPosition(center.getLatitude() - offsetLat, center.getLongitude() + offsetLng);
         
-        System.out.println("🟢 START Marker: " + startMarker.getLatitude() + ", " + startMarker.getLongitude());
-        System.out.println("🔴 END Marker: " + endMarker.getLatitude() + ", " + endMarker.getLongitude());
-        System.out.println("📍 Silakan geser marker HIJAU dan MERAH di peta!");
         
         // Start repaint timer ONLY during add mode
         if (repaintTimer != null) repaintTimer.stop();
@@ -926,11 +882,11 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         
         // Info panel di atas
         JPanel infoPanel = new JPanel();
-        infoPanel.setBackground(new Color(66, 133, 244));
+        infoPanel.setBackground(UiTheme.INFO);
         infoPanel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
         JLabel lblInfo = new JLabel(
             "<html><b style='color:white; font-size:12px;'>" +
-            "🗺️ Geser Marker HIJAU (awal) dan MERAH (akhir) di peta!<br>" +
+            "Geser Marker HIJAU (awal) dan MERAH (akhir) di peta!<br>" +
             "Klik dan tahan marker, lalu drag ke posisi yang diinginkan.</b></html>"
         );
         infoPanel.add(lblInfo);
@@ -980,15 +936,15 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         JTextField txtDistance = new JTextField("0.0", 10);
         distancePanel.add(txtDistance);
         JLabel lblDistanceHint = new JLabel("(akan dihitung otomatis jika 0)");
-        lblDistanceHint.setFont(new Font("Arial", Font.ITALIC, 10));
+        lblDistanceHint.setFont(UiTheme.font(Font.ITALIC, 10));
         lblDistanceHint.setForeground(Color.GRAY);
         distancePanel.add(lblDistanceHint);
         panel.add(distancePanel, gbc);
         
         // Koordinat info (read-only, update otomatis)
         gbc.gridx = 0; gbc.gridy = 3; gbc.gridwidth = 3;
-        JLabel lblCoordInfo = new JLabel("<html>📍 <i>Koordinat akan diambil dari posisi marker di peta</i></html>");
-        lblCoordInfo.setFont(new Font("Arial", Font.PLAIN, 10));
+        JLabel lblCoordInfo = new JLabel("<html><i>Koordinat akan diambil dari posisi marker di peta</i></html>");
+        lblCoordInfo.setFont(UiTheme.font(Font.PLAIN, 10));
         lblCoordInfo.setForeground(Color.GRAY);
         panel.add(lblCoordInfo, gbc);
         
@@ -1005,8 +961,8 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         gbc.gridx = 0; gbc.gridy = 5; gbc.gridwidth = 3;
         JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         
-        JButton btnSave = new JButton("💾 Simpan Jalan");
-        btnSave.setBackground(new Color(76, 175, 80));
+        JButton btnSave = new JButton("Simpan Jalan");
+        btnSave.setBackground(UiTheme.GREEN);
         btnSave.setForeground(Color.WHITE);
         btnSave.setFocusPainted(false);
         btnSave.addActionListener(e -> {
@@ -1055,11 +1011,11 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
                 if (roadDAO.insertRoad(road)) {
                     JOptionPane.showMessageDialog(dialog,
                         String.format(
-                            "✅ Jalan berhasil ditambahkan!\n\n" +
+                            "Jalan berhasil ditambahkan!\n\n" +
                             "Nama: %s\n" +
                             "Koordinat Awal: %.6f, %.6f\n" +
                             "Koordinat Akhir: %.6f, %.6f\n\n" +
-                            "Tip: Pilih jalan ini dan klik 'Fetch dari Google Maps'\n" +
+                            "Tip: Pilih jalan ini dan klik 'Ambil Bentuk Jalan'\n" +
                             "untuk mendapatkan polyline yang mengikuti jalan sebenarnya.",
                             roadName,
                             road.getStartLat(), road.getStartLng(),
@@ -1101,7 +1057,7 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
             }
         });
         
-        JButton btnCancel = new JButton("❌ Batal");
+        JButton btnCancel = new JButton("Batal");
         btnCancel.addActionListener(e -> {
             isAddingRoad = false;
             startMarker = null;
@@ -1205,8 +1161,8 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         gbc.gridx = 0; gbc.gridy = 2; gbc.gridwidth = 3;
         JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         
-        JButton btnSave = new JButton("💾 Simpan");
-        btnSave.setBackground(new Color(76, 175, 80));
+        JButton btnSave = new JButton("Simpan");
+        btnSave.setBackground(UiTheme.GREEN);
         btnSave.setForeground(Color.WHITE);
         btnSave.setFocusPainted(false);
         btnSave.addActionListener(e -> {
@@ -1225,7 +1181,7 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
             
             if (roadDAO.updateRoad(road)) {
                 JOptionPane.showMessageDialog(dialog,
-                    "✅ Jalan berhasil diupdate!",
+                    "Jalan berhasil diupdate!",
                     "Sukses",
                     JOptionPane.INFORMATION_MESSAGE);
                 dialog.dispose();
@@ -1285,11 +1241,17 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         
         if (choice == 0) {
             // Normal - hapus closure jika ada
+            boolean opened = true;
             if (activeClosures.containsKey(roadId)) {
-                RoadClosure closure = activeClosures.get(roadId);
-                closureDAO.deleteClosure(closure.getClosureId());
+                opened = closureDAO.deleteClosure(activeClosures.get(roadId).getClosureId());
             }
-            JOptionPane.showMessageDialog(this, "Jalan dibuka kembali", "Sukses", JOptionPane.INFORMATION_MESSAGE);
+            // Jalan bertipe "Tertutup" juga harus dikembalikan, jika tidak tetap tertutup
+            Road road = roadDAO.getRoadById(roadId);
+            if (road != null && road.getRoadType() == Road.RoadType.CLOSED) {
+                road.setRoadType(road.isOneWay() ? Road.RoadType.ONE_WAY : Road.RoadType.NORMAL);
+                opened &= roadDAO.updateRoad(road);
+            }
+            showSaveResult(opened, "Jalan dibuka kembali", "Gagal membuka jalan");
         } else if (choice == 1 || choice == 2) {
             // Add/update closure
             RoadClosure closure = activeClosures.get(roadId);
@@ -1304,21 +1266,24 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
                 RoadClosure.ClosureType.PERMANENT);
             closure.setReason("Diatur melalui Peta Jalan");
             closure.setStartDate(new java.sql.Date(System.currentTimeMillis()));
-            closure.setEndDate(new java.sql.Date(System.currentTimeMillis() + 86400000L)); // +1 day
+            // Permanen berlaku sampai dibuka lagi; sementara selesai besok (bisa diubah di Penutupan Jalan)
+            closure.setEndDate(choice == 2 ? null
+                : java.sql.Date.valueOf(java.time.LocalDate.now().plusDays(1)));
             
-            if (activeClosures.containsKey(roadId)) {
-                closureDAO.updateClosure(closure);
-            } else {
-                closureDAO.insertClosure(closure);
-            }
-            
-            JOptionPane.showMessageDialog(this, 
-                "Status jalan berhasil diubah!", 
-                "Sukses", 
-                JOptionPane.INFORMATION_MESSAGE);
+            boolean saved = activeClosures.containsKey(roadId)
+                ? closureDAO.updateClosure(closure)
+                : closureDAO.insertClosure(closure);
+            showSaveResult(saved, "Status jalan berhasil diubah!", "Gagal mengubah status jalan");
         }
         
         loadRoads();
+    }
+    
+    private void showSaveResult(boolean success, String successMessage, String errorMessage) {
+        JOptionPane.showMessageDialog(this,
+            success ? successMessage : errorMessage,
+            success ? "Sukses" : "Error",
+            success ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.ERROR_MESSAGE);
     }
     
     private void deleteSelectedRoad() {
@@ -1423,8 +1388,8 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
                     
                     if (roadInfo.polyline.isEmpty()) {
                         JOptionPane.showMessageDialog(RoadMapPanel.this,
-                            "Tidak dapat mengambil data dari Google Maps.\n" +
-                            "Mungkin koordinat tidak valid atau tidak ada jalan di lokasi tersebut.",
+                            "Tidak dapat menemukan jalan di antara kedua titik.\n" +
+                            "Periksa posisi titik awal dan akhir jalan.",
                             "Warning",
                             JOptionPane.WARNING_MESSAGE);
                     } else {
@@ -1437,11 +1402,12 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
                         if (roadDAO.updateRoad(road)) {
                             JOptionPane.showMessageDialog(RoadMapPanel.this,
                                 String.format(
-                                    "✅ Berhasil mengambil data dari Google Maps!\n\n" +
+                                    "Berhasil mengambil bentuk jalan dari %s.\n\n" +
                                     "Nama Jalan: %s\n" +
                                     "Jarak: %.2f km\n" +
                                     "Polyline Points: %d titik\n\n" +
                                     "Data disimpan ke database.",
+                                    roadInfo.source,
                                     roadInfo.roadName.isEmpty() ? "(tidak ditemukan)" : roadInfo.roadName,
                                     roadInfo.distanceKm,
                                     roadInfo.polyline.size()
@@ -1517,7 +1483,7 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         g.fillPolygon(xPoints, yPoints, 3);
         
         // Label (compact)
-        g.setFont(new Font("Arial", Font.BOLD, 9));
+        g.setFont(UiTheme.font(Font.BOLD, 9));
         FontMetrics fm = g.getFontMetrics();
         int textWidth = fm.stringWidth(label);
         
@@ -1560,7 +1526,7 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         
         // Draw label
         g.setColor(Color.BLACK);
-        g.setFont(new Font("Arial", Font.BOLD, 16));
+        g.setFont(UiTheme.font(Font.BOLD, 16));
         FontMetrics fm = g.getFontMetrics();
         int textWidth = fm.stringWidth(label);
         
@@ -1585,7 +1551,7 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         if (isClosed) {
             roadColor = new Color(220, 50, 50); // MERAH = Tertutup
         } else if (road.getRoadType() == Road.RoadType.ONE_WAY) {
-            roadColor = new Color(0, 100, 200); // BIRU = Satu Arah
+            roadColor = ONE_WAY_COLOR; // BIRU = Satu Arah
         } else if (road.getRoadType() == Road.RoadType.TWO_WAY) {
             roadColor = new Color(0, 150, 0); // HIJAU = Dua Arah
         } else {
@@ -1687,11 +1653,9 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
                 // Check if clicking near start or end marker
                 if (startMarker != null && isNearMarker(clickPos, startMarker)) {
                     draggedMarker = startMarker;
-                    System.out.println("🟢 START marker grabbed for dragging");
                     return; // Don't pan map
                 } else if (endMarker != null && isNearMarker(clickPos, endMarker)) {
                     draggedMarker = endMarker;
-                    System.out.println("🔴 END marker grabbed for dragging");
                     return; // Don't pan map
                 }
             }
@@ -1710,10 +1674,8 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
                 // Save final position
                 if (draggedMarker == startMarker) {
                     startMarker = finalPos;
-                    System.out.println("✅ START marker final position: " + finalPos.getLatitude() + ", " + finalPos.getLongitude());
                 } else if (draggedMarker == endMarker) {
                     endMarker = finalPos;
-                    System.out.println("✅ END marker final position: " + finalPos.getLatitude() + ", " + finalPos.getLongitude());
                 }
                 
                 // Force multiple repaints to ensure visual update
@@ -1745,10 +1707,8 @@ public class RoadMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
                 // Update marker position
                 if (draggedMarker == startMarker) {
                     startMarker = newPos;
-                    System.out.println("🟢 START moved to: " + newPos.getLatitude() + ", " + newPos.getLongitude());
                 } else if (draggedMarker == endMarker) {
                     endMarker = newPos;
-                    System.out.println("🔴 END moved to: " + newPos.getLatitude() + ", " + newPos.getLongitude());
                 }
                 
                 // CRITICAL: Force repaint by triggering map update
