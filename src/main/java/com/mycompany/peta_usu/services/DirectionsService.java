@@ -1,368 +1,280 @@
 package com.mycompany.peta_usu.services;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.logging.Logger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.jxmapviewer.viewer.GeoPosition;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URI;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
-import java.util.logging.Level;
-import java.util.logging.Logger;
-
 /**
- * DirectionsService - Service untuk mendapatkan rute dari Google Directions API
- * Menggunakan Google Maps Directions API untuk mendapatkan polyline rute yang mengikuti jalan
+ * DirectionsService - Menentukan rute terbaik dari titik awal ke tujuan.
+ *
+ * Cara kerja:
+ * 1. Minta beberapa rute dari Google (sudah memperhitungkan macet).
+ * 2. Buang rute yang melewati jalan ditutup / melawan jalan satu arah.
+ * 3. Dari yang tersisa, pilih yang paling cepat menurut lalu lintas saat ini.
+ * 4. Jika semua rute Google terhalang, hitung pengalihan dengan A* di jaringan
+ *    jalan kampus, lalu tanyakan kondisi macetnya ke Google.
+ * 5. Jika Google tidak bisa dihubungi, A* tetap memberi rute yang menghindari
+ *    jalan ditutup (tanpa data macet).
  * 
  * === 4 PILAR OOP YANG DITERAPKAN ===
  * 
  * 1. ENCAPSULATION (Enkapsulasi):
- *    - API_KEY PRIVATE STATIC FINAL (rahasia, tidak bisa diubah)
- *    - GoogleMapsRoadService instance PRIVATE
- *    - Method parseDirectionsResponse() PRIVATE (internal parsing)
+ *    - GoogleRoutesService dan PathfindingService PRIVATE
+ *    - Method pemilihan rute PRIVATE (detail internal)
  * 
  * 2. INHERITANCE (Pewarisan):
  *    - Inner class DirectionsResult bisa di-extend untuk custom result
  * 
  * 3. POLYMORPHISM (Polimorfisme):
- *    - Method getWalkingDirections() bisa dipanggil dengan koordinat berbeda
- *    - DirectionsResult.polyline bisa berisi 10 point atau 1000 point
+ *    - getDirections() dipakai untuk kendaraan maupun jalan kaki (TravelMode)
  * 
  * 4. ABSTRACTION (Abstraksi):
- *    - Service ini ABSTRAKSI LENGKAP dari Google Directions API
- *    - Sembunyikan: HTTP request, JSON parsing, polyline decoding, error handling
- *    - User cukup: getWalkingDirections(lat1, lng1, lat2, lng2)
- *    - Hasil: DirectionsResult dengan polyline siap pakai di peta
- *    - Tidak perlu tahu: API key, URL format, response structure
+ *    - Pemanggil cukup: getDirections(awal, tujuan, mode, aturanJalan)
+ *    - Tidak perlu tahu rute berasal dari Google atau dari A*
  * 
  * @author PETA_USU Team
  */
 public class DirectionsService {
     
     private static final Logger logger = Logger.getLogger(DirectionsService.class.getName());
-    private static final String API_KEY = "AIzaSyBy-ugy58EBTMwG2TqtBVlPhR8oF3LeMhA";
-    private GoogleMapsRoadService roadService;
+    private static final double VIA_SPACING_METERS = 150;
+    private static final int MAX_VIA_POINTS = 20;
+    /** Rute berhenti sejauh ini dari tujuan = tujuan tidak terjangkau penuh. */
+    private static final double UNREACHABLE_GAP_METERS = 60;
+    private static final Pattern ROAD_NAME = Pattern.compile("\\b(?:Jl\\.?|Jalan|Gg\\.?|Gang)\\s+[^,/\\n]+");
+
+    private final GoogleRoutesService google;
+    private final PathfindingService pathfinding;
     
     public DirectionsService() {
-        this.roadService = new GoogleMapsRoadService();
+        this(new GoogleRoutesService());
+    }
+
+    DirectionsService(GoogleRoutesService google) {
+        this.google = google;
+        this.pathfinding = new PathfindingService();
     }
     
     /**
-     * Route result dari Google Directions API
+     * Hasil rute yang siap ditampilkan
      */
     public static class DirectionsResult {
-        public List<GeoPosition> polyline;
+        public List<GeoPosition> polyline = new ArrayList<>();
+        /** Kondisi lalu lintas tiap ruas; ukuran = polyline.size() - 1 */
+        public List<TrafficLevel> traffic = new ArrayList<>();
+        public TravelMode mode = TravelMode.WALKING;
         public double distanceKm;
         public int durationMinutes;
-        public String summary;
-        public String roadName;           // Nama jalan yang dilalui (dari Google Maps)
-        public String encodedPolyline;     // Encoded polyline untuk disimpan
-        public List<String> roadNames;     // List semua nama jalan yang dilalui
-        
-        public DirectionsResult() {
-            this.polyline = new ArrayList<>();
-            this.distanceKm = 0;
-            this.durationMinutes = 0;
-            this.summary = "";
-            this.roadName = "";
-            this.encodedPolyline = "";
-            this.roadNames = new ArrayList<>();
+        /** Tambahan waktu karena macet, dalam menit */
+        public int trafficDelayMinutes;
+        /** true jika kondisi lalu lintas saat ini berhasil didapat */
+        public boolean trafficAvailable;
+        /** true jika rute dari Google, false jika dihitung A* */
+        public boolean fromGoogle;
+        /** Alasan Google tidak dipakai, kosong jika tidak ada masalah */
+        public String googleProblem = "";
+        /** Jalan ditutup / satu arah yang berhasil dihindari */
+        public List<String> avoidedRoads = new ArrayList<>();
+        /** Jarak dari ujung rute ke tujuan jika tujuan tidak terjangkau penuh, atau 0 */
+        public int unreachedMeters;
+        public String summary = "";
+        public List<String> roadNames = new ArrayList<>();
+
+        /** Panjang (meter) bagian rute dengan kondisi tertentu */
+        public double metersWith(TrafficLevel level) {
+            double total = 0;
+            for (int i = 0; i < traffic.size(); i++) {
+                if (traffic.get(i) == level) {
+                    total += GeoUtils.distance(polyline.get(i), polyline.get(i + 1));
+                }
+            }
+            return total;
         }
     }
     
     /**
-     * Get directions dari Google Directions API
-     * Mode: walking (jalan kaki)
+     * Cari rute tercepat yang tidak melanggar aturan jalan.
+     *
+     * @return rute; polyline kosong jika tidak ada jalan yang bisa dilewati
      */
-    public DirectionsResult getWalkingDirections(double startLat, double startLng, 
-                                                  double endLat, double endLng) {
-        DirectionsResult result = new DirectionsResult();
-        
+    public DirectionsResult getDirections(GeoPosition start, GeoPosition end,
+            TravelMode mode, List<RoadRestriction> restrictions) {
+        List<GoogleRoutesService.GoogleRoute> candidates = List.of();
+        String problem = "";
         try {
-            // Build URL untuk Directions API dengan region=ID untuk Indonesia
-            // PENTING: Gunakan Locale.US untuk memastikan titik desimal, bukan koma!
-            String urlString = String.format(Locale.US,
-                "https://maps.googleapis.com/maps/api/directions/json?origin=%.7f,%.7f&destination=%.7f,%.7f&mode=walking&region=ID&language=id&key=%s",
-                startLat, startLng, endLat, endLng, API_KEY
-            );
-            
-            logger.info("========================================");
-            logger.info("🗺️ GOOGLE DIRECTIONS API REQUEST");
-            logger.info("From: (" + startLat + ", " + startLng + ")");
-            logger.info("To: (" + endLat + ", " + endLng + ")");
-            logger.info("URL: " + urlString);
-            logger.info("========================================");
-            
-            // Make HTTP request
-            URI uri = new URI(urlString);
-            HttpURLConnection conn = (HttpURLConnection) uri.toURL().openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(15000); // Increased timeout
-            conn.setReadTimeout(15000);
-            
-            int responseCode = conn.getResponseCode();
-            logger.info("Response Code: " + responseCode);
-            
-            if (responseCode != 200) {
-                logger.warning("❌ Google Directions API returned HTTP status: " + responseCode);
-                return result;
-            }
-            
-            // Read response
-            BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream()));
-            StringBuilder response = new StringBuilder();
-            String line;
-            
-            while ((line = reader.readLine()) != null) {
-                response.append(line);
-            }
-            reader.close();
-            
-            String responseBody = response.toString();
-            logger.info("Response length: " + responseBody.length() + " characters");
-            
-            // Parse JSON response
-            JSONObject json = new JSONObject(responseBody);
-            
-            // Check status
-            String status = json.getString("status");
-            logger.info("API Status: " + status);
-            
-            if (!"OK".equals(status)) {
-                logger.warning("❌ Google Directions API status: " + status);
-                if (json.has("error_message")) {
-                    logger.warning("Error message: " + json.getString("error_message"));
-                }
-                
-                // FALLBACK: Jika NOT_FOUND atau ZERO_RESULTS, gunakan garis lurus dengan waypoints
-                if ("NOT_FOUND".equals(status) || "ZERO_RESULTS".equals(status)) {
-                    logger.warning("⚠️ Using straight line fallback (API returned " + status + ")");
-                    result.polyline.add(new GeoPosition(startLat, startLng));
-                    result.polyline.add(new GeoPosition(endLat, endLng));
-                    result.distanceKm = calculateStraightLineDistance(startLat, startLng, endLat, endLng);
-                    result.durationMinutes = (int) (result.distanceKm * 12); // ~12 minutes per km walking
-                    result.summary = "Rute langsung (Google Maps tidak menemukan jalan)";
-                    result.roadNames.add("Rute langsung");
-                    return result;
-                }
-                
-                return result;
-            }
-            
-            // Get routes array
-            JSONArray routes = json.getJSONArray("routes");
-            if (routes.length() == 0) {
-                logger.warning("No routes found");
-                return result;
-            }
-            
-            // Get first route
-            JSONObject route = routes.getJSONObject(0);
-            
-            // Get summary
-            if (route.has("summary")) {
-                result.summary = route.getString("summary");
-            }
-            
-            // Get overview polyline (encoded) for saving to database
-            if (route.has("overview_polyline")) {
-                JSONObject overviewPolyline = route.getJSONObject("overview_polyline");
-                result.encodedPolyline = overviewPolyline.getString("points");
-            }
-            
-            // Get legs array
-            JSONArray legs = route.getJSONArray("legs");
-            if (legs.length() == 0) {
-                logger.warning("No legs found in route");
-                return result;
-            }
-            
-            // Process each leg
-            for (int i = 0; i < legs.length(); i++) {
-                JSONObject leg = legs.getJSONObject(i);
-                
-                // Get distance and duration
-                if (leg.has("distance")) {
-                    JSONObject distance = leg.getJSONObject("distance");
-                    result.distanceKm += distance.getDouble("value") / 1000.0; // Convert meters to km
-                }
-                
-                if (leg.has("duration")) {
-                    JSONObject duration = leg.getJSONObject("duration");
-                    result.durationMinutes += duration.getInt("value") / 60; // Convert seconds to minutes
-                }
-                
-                // Get steps to extract road names
-                JSONArray steps = leg.getJSONArray("steps");
-                
-                for (int j = 0; j < steps.length(); j++) {
-                    JSONObject step = steps.getJSONObject(j);
-                    
-                    // Extract road name from html_instructions
-                    if (step.has("html_instructions")) {
-                        String instructions = step.getString("html_instructions");
-                        String roadName = extractRoadNameFromInstructions(instructions);
-                        if (!roadName.isEmpty() && !result.roadNames.contains(roadName)) {
-                            result.roadNames.add(roadName);
-                        }
-                    }
-                    
-                    // Get encoded polyline
-                    if (step.has("polyline")) {
-                        JSONObject polylineObj = step.getJSONObject("polyline");
-                        String encodedPolyline = polylineObj.getString("points");
-                        
-                        // Decode polyline
-                        List<GeoPosition> decodedPoints = decodePolyline(encodedPolyline);
-                        result.polyline.addAll(decodedPoints);
-                    }
-                }
-            }
-            
-            // Set main road name (first road found, or summary)
-            if (!result.roadNames.isEmpty()) {
-                result.roadName = result.roadNames.get(0);
-            } else if (!result.summary.isEmpty()) {
-                result.roadName = result.summary;
-            }
-            
-            logger.info(String.format("Route found: %.2f km, %d minutes, %d points, roads: %s", 
-                result.distanceKm, result.durationMinutes, result.polyline.size(), 
-                String.join(", ", result.roadNames)));
-            
-        } catch (Exception e) {
-            logger.log(Level.SEVERE, "Error getting directions from Google Maps", e);
+            candidates = google.computeRoutes(start, end, mode, List.of());
+        } catch (GoogleRoutesService.RoutesException e) {
+            problem = e.getMessage();
+            logger.warning("Google Routes tidak dipakai: " + problem);
         }
-        
+
+        Set<String> avoided = new LinkedHashSet<>();
+        GoogleRoutesService.GoogleRoute best = candidates.stream()
+            .filter(route -> {
+                List<String> broken = violations(route.points, mode, restrictions);
+                avoided.addAll(broken);
+                return broken.isEmpty();
+            })
+            .min(Comparator.comparingDouble(route -> route.seconds))
+            .orElse(null);
+        if (best != null) {
+            return fromGoogle(best, mode, avoided);
+        }
+        return findDetour(start, end, mode, restrictions, candidates, avoided, problem);
+    }
+
+    /** Hitung pengalihan dengan A* karena tidak ada rute Google yang bisa dipakai. */
+    private DirectionsResult findDetour(GeoPosition start, GeoPosition end, TravelMode mode,
+            List<RoadRestriction> restrictions, List<GoogleRoutesService.GoogleRoute> candidates,
+            Set<String> avoided, String problem) {
+        Map<Integer, TrafficLevel> traffic = new HashMap<>();
+        for (GoogleRoutesService.GoogleRoute route : candidates) {
+            pathfinding.readTraffic(route.points, route.traffic, traffic);
+        }
+
+        PathfindingService.Path path =
+            pathfinding.findPath(start, end, mode, restrictions, traffic);
+        if (path == null || path.points.size() < 2) {
+            DirectionsResult empty = new DirectionsResult();
+            empty.mode = mode;
+            empty.googleProblem = problem;
+            empty.avoidedRoads.addAll(avoided);
+            return empty;
+        }
+
+        // Jalan apa yang akan dilewati seandainya tidak ada penutupan?
+        PathfindingService.Path normal = null;
+        if (!restrictions.isEmpty()) {
+            normal = pathfinding.findPath(start, end, mode, List.of(), traffic);
+            if (normal != null) {
+                avoided.addAll(violations(normal.points, mode, restrictions));
+            }
+        }
+
+        DirectionsResult result = null;
+        if (!candidates.isEmpty()) {
+            result = confirmWithGoogle(path, mode, restrictions, avoided);
+        }
+        if (result == null) {
+            result = fromPath(path, mode, traffic, avoided);
+        }
+        result.googleProblem = problem;
+        double usualGap = normal == null ? 0 : normal.endGapMeters;
+        if (path.endGapMeters > Math.max(UNREACHABLE_GAP_METERS, usualGap + 20) && normal != null) {
+            result.unreachedMeters = (int) Math.round(path.endGapMeters);
+        }
         return result;
     }
-    
-    /**
-     * Decode Google Maps encoded polyline
-     * Algorithm: https://developers.google.com/maps/documentation/utilities/polylinealgorithm
-     */
-    private List<GeoPosition> decodePolyline(String encoded) {
-        List<GeoPosition> poly = new ArrayList<>();
-        int index = 0;
-        int len = encoded.length();
-        int lat = 0;
-        int lng = 0;
-        
-        while (index < len) {
-            int b;
-            int shift = 0;
-            int result = 0;
-            
-            do {
-                b = encoded.charAt(index++) - 63;
-                result |= (b & 0x1f) << shift;
-                shift += 5;
-            } while (b >= 0x20);
-            
-            int dlat = ((result & 1) != 0 ? ~(result >> 1) : (result >> 1));
-            lat += dlat;
-            
-            shift = 0;
-            result = 0;
-            
-            do {
-                b = encoded.charAt(index++) - 63;
-                result |= (b & 0x1f) << shift;
-                shift += 5;
-            } while (b >= 0x20);
-            
-            int dlng = ((result & 1) != 0 ? ~(result >> 1) : (result >> 1));
-            lng += dlng;
-            
-            double latitude = lat / 1E5;
-            double longitude = lng / 1E5;
-            
-            poly.add(new GeoPosition(latitude, longitude));
+
+    /** Minta Google mengikuti pengalihan A*, supaya kondisi macetnya diketahui. */
+    private DirectionsResult confirmWithGoogle(PathfindingService.Path path, TravelMode mode,
+            List<RoadRestriction> restrictions, Set<String> avoided) {
+        List<GeoPosition> via = new ArrayList<>();
+        double spacing = Math.max(VIA_SPACING_METERS, path.meters / (MAX_VIA_POINTS + 1));
+        double sinceLast = 0;
+        for (int i = 1; i < path.points.size() - 1; i++) {
+            sinceLast += GeoUtils.distance(path.points.get(i - 1), path.points.get(i));
+            if (sinceLast >= spacing) {
+                via.add(path.points.get(i));
+                sinceLast = 0;
+            }
         }
-        
-        return poly;
+        if (via.isEmpty()) {
+            via.add(path.points.get(path.points.size() / 2));
+        }
+        try {
+            for (GoogleRoutesService.GoogleRoute route : google.computeRoutes(path.points.get(0),
+                    path.points.get(path.points.size() - 1), mode, via)) {
+                boolean sensible = route.meters <= path.meters * 1.5 + 100;
+                if (sensible && violations(route.points, mode, restrictions).isEmpty()) {
+                    return fromGoogle(route, mode, avoided);
+                }
+            }
+        } catch (GoogleRoutesService.RoutesException e) {
+            logger.warning("Pengalihan tidak bisa dikonfirmasi ke Google: " + e.getMessage());
+        }
+        return null;
     }
-    
-    /**
-     * Extract road name dari HTML instructions
-     * Contoh: "Head <b>north</b> on <b>Jl. Alumni</b>" -> "Jl. Alumni"
-     */
-    private String extractRoadNameFromInstructions(String htmlInstructions) {
-        // Remove HTML tags
-        String plainText = htmlInstructions.replaceAll("<.*?>", " ").trim();
-        
-        // Look for patterns like "on Jl. XXX" atau "onto Jl. XXX"
-        String[] patterns = {
-            " on ", " onto ", " di ", " ke ", " via ", " through "
-        };
-        
-        for (String pattern : patterns) {
-            int idx = plainText.toLowerCase().indexOf(pattern);
-            if (idx >= 0) {
-                String afterPattern = plainText.substring(idx + pattern.length()).trim();
-                
-                // Get road name (until next comma, slash, or end of string)
-                String[] parts = afterPattern.split("[,/]");
-                if (parts.length > 0) {
-                    String roadName = parts[0].trim();
-                    
-                    // Clean up common suffixes
-                    roadName = roadName.replaceAll("(?i)\\s*toward.*", "");
-                    roadName = roadName.replaceAll("(?i)\\s*menuju.*", "");
-                    
-                    // Only return if it looks like a road name
-                    if (roadName.matches("(?i).*(jl|jalan|road|street|avenue).*") || 
-                        roadName.length() > 3) {
-                        return roadName;
-                    }
+
+    private static List<String> violations(List<GeoPosition> points, TravelMode mode,
+            List<RoadRestriction> restrictions) {
+        List<String> names = new ArrayList<>();
+        for (RoadRestriction rule : restrictions) {
+            if (rule.isViolatedBy(points, mode)) {
+                names.add(rule.getName()
+                    + (rule.getType() == RoadRestriction.Type.ONE_WAY ? " (satu arah)" : " (ditutup)"));
+            }
+        }
+        return names;
+    }
+
+    private static DirectionsResult fromGoogle(GoogleRoutesService.GoogleRoute route,
+            TravelMode mode, Set<String> avoided) {
+        DirectionsResult result = new DirectionsResult();
+        result.fromGoogle = true;
+        result.mode = mode;
+        result.polyline = route.points;
+        result.traffic = route.traffic;
+        result.distanceKm = route.meters / 1000;
+        result.durationMinutes = toMinutes(route.seconds);
+        result.trafficDelayMinutes = (int) Math.max(0,
+            Math.round((route.seconds - route.secondsWithoutTraffic) / 60));
+        result.trafficAvailable = mode == TravelMode.DRIVING
+            && route.traffic.stream().anyMatch(level -> level != TrafficLevel.UNKNOWN);
+        result.summary = route.description;
+        result.roadNames = extractRoadNames(route.instructions);
+        result.avoidedRoads.addAll(avoided);
+        return result;
+    }
+
+    private static DirectionsResult fromPath(PathfindingService.Path path, TravelMode mode,
+            Map<Integer, TrafficLevel> traffic, Set<String> avoided) {
+        DirectionsResult result = new DirectionsResult();
+        result.mode = mode;
+        result.polyline = path.points;
+        result.traffic = new ArrayList<>(
+            Collections.nCopies(path.points.size() - 1, TrafficLevel.UNKNOWN));
+        if (mode == TravelMode.DRIVING) {
+            for (int i = 0; i < path.edgeIds.size(); i++) {
+                result.traffic.set(i,
+                    traffic.getOrDefault(path.edgeIds.get(i), TrafficLevel.UNKNOWN));
+            }
+        }
+        result.trafficAvailable =
+            result.traffic.stream().anyMatch(level -> level != TrafficLevel.UNKNOWN);
+        result.distanceKm = path.meters / 1000;
+        result.durationMinutes = toMinutes(path.seconds);
+        result.roadNames = path.roadNames;
+        result.avoidedRoads.addAll(avoided);
+        return result;
+    }
+
+    private static int toMinutes(double seconds) {
+        return (int) Math.max(1, Math.round(seconds / 60));
+    }
+
+    /** Contoh: "Belok kiri ke Jl. Alumni" menghasilkan "Jl. Alumni" */
+    static List<String> extractRoadNames(List<String> instructions) {
+        List<String> names = new ArrayList<>();
+        for (String instruction : instructions) {
+            Matcher matcher = ROAD_NAME.matcher(instruction);
+            while (matcher.find()) {
+                String name = matcher.group()
+                    .replaceAll("(?i)\\s+(menuju|toward|ke arah|lalu|dan)\\b.*", "").trim();
+                if (!names.contains(name)) {
+                    names.add(name);
                 }
             }
         }
-        
-        return "";
-    }
-    
-    /**
-     * Calculate straight line distance between two points using Haversine formula
-     * @return distance in kilometers
-     */
-    private double calculateStraightLineDistance(double lat1, double lng1, double lat2, double lng2) {
-        final double R = 6371; // Earth radius in km
-        double dLat = Math.toRadians(lat2 - lat1);
-        double dLng = Math.toRadians(lng2 - lng1);
-        
-        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-                   Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) *
-                   Math.sin(dLng / 2) * Math.sin(dLng / 2);
-        double c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        
-        return R * c;
-    }
-    
-    /**
-     * Get driving directions (untuk kendaraan)
-     */
-    public DirectionsResult getDrivingDirections(double startLat, double startLng, 
-                                                  double endLat, double endLng) {
-        DirectionsResult result = new DirectionsResult();
-        
-        try {
-            String urlString = String.format(
-                "https://maps.googleapis.com/maps/api/directions/json?origin=%f,%f&destination=%f,%f&mode=driving&key=%s",
-                startLat, startLng, endLat, endLng, API_KEY
-            );
-            
-            // Implementation sama seperti getWalkingDirections
-            // (Untuk simplifikasi, bisa reuse code dengan parameter mode)
-            
-        } catch (Exception e) {
-            logger.log(Level.SEVERE, "Error getting driving directions", e);
-        }
-        
-        return result;
+        return names;
     }
 }
