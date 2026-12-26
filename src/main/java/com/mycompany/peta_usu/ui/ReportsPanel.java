@@ -28,9 +28,7 @@ import java.util.List;
 public class ReportsPanel extends JPanel {  // ← INHERITANCE dari javax.swing.JPanel
     
     // ========== ENCAPSULATION: Constants PRIVATE STATIC FINAL ==========
-    private static final Color PRIMARY_GREEN = new Color(46, 125, 50);  // ← PRIVATE
-    private static final Font TITLE_FONT = new Font("Times New Roman", Font.BOLD, 20);  // ← PRIVATE
-    private static final Font MAIN_FONT = new Font("Times New Roman", Font.PLAIN, 13);  // ← PRIVATE
+    private static final Font MAIN_FONT = UiTheme.font(Font.PLAIN, 13);  // ← PRIVATE
     
     // ========== ENCAPSULATION: Field PRIVATE ==========
     private JTable reportsTable;          // ← PRIVATE: UI component
@@ -42,30 +40,38 @@ public class ReportsPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         reportDAO = new ReportDAO();
         initComponents();
         loadReports();
+        // Data bisa berubah dari menu lain, jadi muat ulang setiap panel dibuka
+        addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentShown(java.awt.event.ComponentEvent e) {
+                loadReports();
+            }
+        });
     }
     
     private void initComponents() {
-        setLayout(new BorderLayout(10, 10));
-        setBackground(Color.WHITE);
-        setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
+        setLayout(new BorderLayout(0, 16));
+        setBackground(UiTheme.BACKGROUND);
+        setBorder(BorderFactory.createEmptyBorder(24, 26, 20, 26));
         
         // Header panel
         JPanel headerPanel = new JPanel(new BorderLayout());
-        headerPanel.setBackground(Color.WHITE);
+        headerPanel.setOpaque(false);
         
-        JLabel titleLabel = new JLabel("📬 Laporan User");
-        titleLabel.setFont(TITLE_FONT);
-        titleLabel.setForeground(PRIMARY_GREEN);
-        headerPanel.add(titleLabel, BorderLayout.WEST);
+        headerPanel.add(UiTheme.pageHeader("Laporan User",
+            "Laporan kondisi jalan dari pengguna. Klik dua kali untuk membaca lengkap."), BorderLayout.CENTER);
         
         // Unread count badge
         lblUnreadCount = new JLabel();
-        lblUnreadCount.setFont(new Font("Times New Roman", Font.BOLD, 14));
+        lblUnreadCount.setFont(UiTheme.font(Font.BOLD, 14));
         lblUnreadCount.setForeground(Color.WHITE);
-        lblUnreadCount.setBackground(new Color(220, 20, 60));
+        lblUnreadCount.setBackground(UiTheme.DANGER);
         lblUnreadCount.setOpaque(true);
         lblUnreadCount.setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
-        headerPanel.add(lblUnreadCount, BorderLayout.EAST);
+        JPanel badge = new JPanel(new GridBagLayout()); // Supaya lencana tidak ikut melebar
+        badge.setOpaque(false);
+        badge.add(lblUnreadCount);
+        headerPanel.add(badge, BorderLayout.EAST);
         
         add(headerPanel, BorderLayout.NORTH);
         
@@ -81,11 +87,19 @@ public class ReportsPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         
         reportsTable = new JTable(tableModel);
         reportsTable.setFont(MAIN_FONT);
-        reportsTable.setRowHeight(30);
-        reportsTable.getTableHeader().setFont(new Font("Times New Roman", Font.BOLD, 13));
-        reportsTable.getTableHeader().setBackground(PRIMARY_GREEN);
-        reportsTable.getTableHeader().setForeground(Color.WHITE);
+        reportsTable.getTableHeader().setFont(UiTheme.font(Font.BOLD, 13));
         reportsTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        
+        // Deskripsi panjang terpotong di tabel, jadi bisa dibuka utuh
+        reportsTable.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent e) {
+                int row = reportsTable.rowAtPoint(e.getPoint());
+                if (e.getClickCount() == 2 && row >= 0) {
+                    showReportDetail(row);
+                }
+            }
+        });
         
         // Column widths
         reportsTable.getColumnModel().getColumn(0).setPreferredWidth(50);  // ID
@@ -106,30 +120,30 @@ public class ReportsPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         reportsTable.getColumnModel().getColumn(7).setCellRenderer(centerRenderer);
         
         JScrollPane scrollPane = new JScrollPane(reportsTable);
-        scrollPane.setBorder(BorderFactory.createLineBorder(PRIMARY_GREEN, 1));
+        scrollPane.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
         add(scrollPane, BorderLayout.CENTER);
         
         // Button panel
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
-        buttonPanel.setBackground(Color.WHITE);
+        buttonPanel.setOpaque(false);
         
-        JButton btnRefresh = new JButton("🔄 Refresh");
+        JButton btnRefresh = new JButton("Muat Ulang");
         btnRefresh.setFont(MAIN_FONT);
         btnRefresh.setFocusPainted(false);
         btnRefresh.addActionListener(e -> loadReports());
         buttonPanel.add(btnRefresh);
         
-        JButton btnMarkRead = new JButton("✓ Tandai Dibaca");
+        JButton btnMarkRead = new JButton("Tandai Dibaca");
         btnMarkRead.setFont(MAIN_FONT);
-        btnMarkRead.setBackground(new Color(76, 175, 80));
+        btnMarkRead.setBackground(UiTheme.GREEN);
         btnMarkRead.setForeground(Color.WHITE);
         btnMarkRead.setFocusPainted(false);
         btnMarkRead.addActionListener(e -> markAsRead());
         buttonPanel.add(btnMarkRead);
         
-        JButton btnDelete = new JButton("🗑 Hapus");
+        JButton btnDelete = new JButton("Hapus");
         btnDelete.setFont(MAIN_FONT);
-        btnDelete.setBackground(new Color(220, 20, 60));
+        btnDelete.setBackground(UiTheme.DANGER);
         btnDelete.setForeground(Color.WHITE);
         btnDelete.setFocusPainted(false);
         btnDelete.addActionListener(e -> deleteReport());
@@ -152,7 +166,7 @@ public class ReportsPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
                 report.getReportType().toString(),
                 report.getDescription(),
                 sdf.format(report.getCreatedAt()),
-                report.isRead() ? "✓ Dibaca" : "● Baru"
+                report.isRead() ? "Dibaca" : "● Baru"
             };
             tableModel.addRow(row);
         }
@@ -165,6 +179,17 @@ public class ReportsPanel extends JPanel {  // ← INHERITANCE dari javax.swing.
         } else {
             lblUnreadCount.setVisible(false);
         }
+    }
+    
+    private void showReportDetail(int row) {
+        JTextArea text = new JTextArea(String.valueOf(tableModel.getValueAt(row, 5)), 8, 40);
+        text.setEditable(false);
+        text.setLineWrap(true);
+        text.setWrapStyleWord(true);
+        text.setCaretPosition(0);
+        JOptionPane.showMessageDialog(this, new JScrollPane(text),
+            tableModel.getValueAt(row, 4) + " - " + tableModel.getValueAt(row, 3),
+            JOptionPane.PLAIN_MESSAGE);
     }
     
     private void markAsRead() {
