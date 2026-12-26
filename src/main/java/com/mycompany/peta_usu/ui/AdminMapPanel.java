@@ -5,6 +5,10 @@ import com.mycompany.peta_usu.models.*;
 import com.mycompany.peta_usu.utils.*;
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
+import com.mycompany.peta_usu.services.CampusArea;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import javax.swing.table.TableRowSorter;
 import java.awt.*;
 import java.awt.event.*;
 import java.io.File;
@@ -43,6 +47,9 @@ import javax.imageio.ImageIO;
  * @author PETA_USU Team
  */
 public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing.JPanel
+    private static final int CAMPUS_ZOOM = 3; // Seluruh kampus terlihat
+    private TableRowSorter<DefaultTableModel> markerSorter;
+    private final java.util.Map<String, Image> iconCache = new java.util.HashMap<>();
     
     // ========== ENCAPSULATION: Semua field PRIVATE ==========
     private MarkerDAO markerDAO;        // ← PRIVATE: Database access
@@ -73,11 +80,19 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
         
         initComponents();
         loadMarkers();
+        // Data bisa berubah dari menu lain, jadi muat ulang setiap panel dibuka
+        addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentShown(java.awt.event.ComponentEvent e) {
+                loadMarkers();
+            }
+        });
     }
     
     private void initComponents() {
-        setLayout(new BorderLayout(10, 10));
-        setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        setLayout(new BorderLayout(0, 16));
+        setBackground(UiTheme.BACKGROUND);
+        setBorder(BorderFactory.createEmptyBorder(24, 26, 20, 26));
         
         // Top panel - Controls
         JPanel topPanel = createTopPanel();
@@ -88,48 +103,42 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
         splitPane.setLeftComponent(createMapPanel());
         splitPane.setRightComponent(createTablePanel());
         splitPane.setDividerLocation(500);
+        splitPane.setResizeWeight(0.6);
+        splitPane.setBorder(null);
         add(splitPane, BorderLayout.CENTER);
         
-        // Bottom panel - Status
-        JPanel bottomPanel = createBottomPanel();
-        add(bottomPanel, BorderLayout.SOUTH);
     }
     
     private JPanel createTopPanel() {
-        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 5));
-        panel.setBackground(new Color(56, 136, 96)); // USU Green
-        
-        JLabel lblTitle = new JLabel("Marker Management");
-        lblTitle.setFont(new Font("Arial", Font.BOLD, 18));
-        lblTitle.setForeground(Color.WHITE);
-        panel.add(lblTitle);
-        
-        return panel;
+        return UiTheme.pageHeader("Marker Peta",
+            "Klik kanan di peta untuk menambah marker, geser ikon untuk memindahkannya.");
     }
     
     private JPanel createMapPanel() {
         JPanel panel = new JPanel(new BorderLayout());
-        panel.setBorder(BorderFactory.createTitledBorder("Map View"));
+        panel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 8));
         
         // Map toolbar
-        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        toolbar.setBorder(BorderFactory.createEmptyBorder(0, 0, 8, 0));
         
         JButton btnZoomIn = new JButton("+");
         JButton btnZoomOut = new JButton("-");
-        JButton btnCenter = new JButton("Center USU");
-        JButton btnAddToMap = new JButton("📁 Add Marker to Map");
+        JButton btnCenter = new JButton("Pusatkan ke USU");
+        JButton btnAddToMap = new JButton("Tambah Marker");
         
         btnAddToMap.addActionListener(e -> uploadAndAddIconMarker());
         btnCenter.addActionListener(e -> centerMapToUSU());
+        btnZoomIn.addActionListener(e -> mapViewer.setZoom(Math.max(1, mapViewer.getZoom() - 1)));
+        btnZoomOut.addActionListener(e -> mapViewer.setZoom(Math.min(15, mapViewer.getZoom() + 1)));
         
-        btnAddToMap.setBackground(new Color(33, 150, 243));
+        btnAddToMap.setBackground(UiTheme.GREEN);
         btnAddToMap.setForeground(Color.WHITE);
         btnAddToMap.setToolTipText("Upload icon dan drag ke posisi di map");
         
         toolbar.add(btnZoomIn);
         toolbar.add(btnZoomOut);
         toolbar.add(btnCenter);
-        toolbar.add(new JSeparator(SwingConstants.VERTICAL));
         toolbar.add(btnAddToMap);
         
         panel.add(toolbar, BorderLayout.NORTH);
@@ -137,13 +146,14 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
         // Map display dengan JXMapViewer
         mapPanel = new JPanel(new BorderLayout());
         mapPanel.setBackground(Color.WHITE);
+        mapPanel.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
         
         // Initialize JXMapViewer
         mapViewer = new JXMapViewer();
         
         // Setup Google Maps tiles
         // ========== POLYMORPHISM: Anonymous TileFactoryInfo + Override ==========
-        TileFactoryInfo info = new TileFactoryInfo(0, 17, 17, 256, true, true,
+        TileFactoryInfo info = new TileFactoryInfo(0, 19, 19, 256, true, true,
                 "http://mt0.google.com/vt/lyrs=m", "x", "y", "z") {
             @Override  // ← POLYMORPHISM: Override getTileUrl untuk Google Maps tiles
             public String getTileUrl(int x, int y, int zoom) {
@@ -157,8 +167,8 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
         mapViewer.setTileFactory(tileFactory);
         
         // Center to USU
-        GeoPosition usu = new GeoPosition(GoogleMapsHelper.USU_CENTER_LAT, GoogleMapsHelper.USU_CENTER_LNG);
-        mapViewer.setZoom(4);
+        GeoPosition usu = CampusArea.getInstance().getCenter();
+        mapViewer.setZoom(CAMPUS_ZOOM);
         mapViewer.setAddressLocation(usu);
         
         // Enable pan but disable during drag
@@ -201,7 +211,6 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                         selectedMarker = wp;
                         dragStart = clickPoint;
                         mapViewer.setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
-                        System.out.println("Selected marker: " + wp.getName());
                         return;
                     }
                 }
@@ -294,44 +303,51 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
         painter.setWaypoints(waypoints);
         
         // Set painter to map
-        mapViewer.setOverlayPainter(painter);
+        mapViewer.setOverlayPainter(CampusOutline.under(painter));
         mapViewer.repaint();
     }
     
     private void centerMapToUSU() {
-        GeoPosition usu = new GeoPosition(GoogleMapsHelper.USU_CENTER_LAT, GoogleMapsHelper.USU_CENTER_LNG);
+        GeoPosition usu = CampusArea.getInstance().getCenter();
         mapViewer.setAddressLocation(usu);
-        mapViewer.setZoom(4);
-        JOptionPane.showMessageDialog(this, 
-            "Map centered to USU Campus", 
-            "Info", 
-            JOptionPane.INFORMATION_MESSAGE);
+        mapViewer.setZoom(CAMPUS_ZOOM);
     }
     
     private JPanel createTablePanel() {
         JPanel panel = new JPanel(new BorderLayout(5, 5));
-        panel.setBorder(BorderFactory.createTitledBorder("Markers List"));
+        panel.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 0));
         
         // Search panel
-        JPanel searchPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        searchPanel.add(new JLabel("Search:"));
+        JPanel searchPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        searchPanel.add(new JLabel("Cari:"));
         txtSearch = new JTextField(15);
         searchPanel.add(txtSearch);
         
-        searchPanel.add(new JLabel("Type:"));
+        searchPanel.add(new JLabel("Tipe:"));
         cboMarkerType = new JComboBox<>(new String[]{
-            "All", "Building", "Fakultas", "Gedung", "Fasilitas"
+            "Semua", "Building", "Fakultas", "Gedung", "Fasilitas"
         });
         searchPanel.add(cboMarkerType);
         
-        btnRefresh = new JButton("Refresh");
+        // Tabel langsung tersaring saat mengetik atau memilih tipe
+        txtSearch.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) { filterMarkers(); }
+            @Override
+            public void removeUpdate(DocumentEvent e) { filterMarkers(); }
+            @Override
+            public void changedUpdate(DocumentEvent e) { filterMarkers(); }
+        });
+        cboMarkerType.addActionListener(e -> filterMarkers());
+        
+        btnRefresh = new JButton("Muat Ulang");
         btnRefresh.addActionListener(e -> loadMarkers());
         searchPanel.add(btnRefresh);
         
         panel.add(searchPanel, BorderLayout.NORTH);
         
         // Table
-        String[] columns = {"ID", "Name", "Type", "Latitude", "Longitude", "Active"};
+        String[] columns = {"ID", "Nama", "Tipe", "Latitude", "Longitude", "Aktif"};
         // ========== POLYMORPHISM: Anonymous DefaultTableModel ==========
         tableModel = new DefaultTableModel(columns, 0) {
             @Override  // ← POLYMORPHISM: Override untuk read-only table
@@ -342,6 +358,8 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
         
         markersTable = new JTable(tableModel);
         markersTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        markerSorter = new TableRowSorter<>(tableModel);
+        markersTable.setRowSorter(markerSorter);
         
         JScrollPane scrollPane = new JScrollPane(markersTable);
         panel.add(scrollPane, BorderLayout.CENTER);
@@ -352,8 +370,8 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
         btnEditMarker = new JButton("Edit");
         btnEditMarker.addActionListener(e -> editSelectedMarker());
         
-        btnDeleteMarker = new JButton("Delete");
-        btnDeleteMarker.setBackground(new Color(244, 67, 54));
+        btnDeleteMarker = new JButton("Hapus");
+        btnDeleteMarker.setBackground(UiTheme.DANGER);
         btnDeleteMarker.setForeground(Color.WHITE);
         btnDeleteMarker.addActionListener(e -> deleteSelectedMarker());
         
@@ -365,11 +383,16 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
         return panel;
     }
     
-    private JPanel createBottomPanel() {
-        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        JLabel statusLabel = new JLabel("Ready");
-        panel.add(statusLabel);
-        return panel;
+    private void filterMarkers() {
+        String keyword = txtSearch.getText().trim().toLowerCase();
+        String type = (String) cboMarkerType.getSelectedItem();
+        markerSorter.setRowFilter(new RowFilter<DefaultTableModel, Integer>() {
+            @Override
+            public boolean include(Entry<? extends DefaultTableModel, ? extends Integer> row) {
+                return row.getStringValue(1).toLowerCase().contains(keyword)
+                    && ("Semua".equals(type) || row.getStringValue(2).equalsIgnoreCase(type));
+            }
+        });
     }
     
     private void loadMarkers() {
@@ -384,7 +407,7 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                 marker.getMarkerType(),
                 marker.getLatitude(),
                 marker.getLongitude(),
-                marker.isActive() ? "Yes" : "No"
+                marker.isActive() ? "Ya" : "Tidak"
             });
         }
         
@@ -393,7 +416,7 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
     
     private void showAddMarkerDialog() {
         JDialog dialog = new JDialog((Frame) SwingUtilities.getWindowAncestor(this), 
-            "Add New Marker", true);
+            "Tambah Marker", true);
         dialog.setSize(500, 600);
         dialog.setLocationRelativeTo(this);
         
@@ -405,7 +428,7 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
         
         // Marker Name
         gbc.gridx = 0; gbc.gridy = 0;
-        panel.add(new JLabel("Marker Name:"), gbc);
+        panel.add(new JLabel("Nama:"), gbc);
         
         gbc.gridx = 1;
         JTextField txtName = new JTextField(20);
@@ -413,7 +436,7 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
         
         // Marker Type
         gbc.gridx = 0; gbc.gridy = 1;
-        panel.add(new JLabel("Type:"), gbc);
+        panel.add(new JLabel("Tipe:"), gbc);
         
         gbc.gridx = 1;
         JComboBox<String> cboType = new JComboBox<>(new String[]{
@@ -423,7 +446,7 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
         
         // Description
         gbc.gridx = 0; gbc.gridy = 2;
-        panel.add(new JLabel("Description:"), gbc);
+        panel.add(new JLabel("Deskripsi:"), gbc);
         
         gbc.gridx = 1;
         JTextArea txtDescription = new JTextArea(3, 20);
@@ -452,11 +475,11 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
         
         gbc.gridx = 1;
         JPanel iconPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        JLabel lblIconPreview = new JLabel("No icon selected");
+        JLabel lblIconPreview = new JLabel("Belum ada");
         lblIconPreview.setPreferredSize(new Dimension(50, 50));
         lblIconPreview.setBorder(BorderFactory.createLineBorder(Color.GRAY));
         
-        JButton btnSelectIcon = new JButton("Select Icon");
+        JButton btnSelectIcon = new JButton("Pilih Ikon");
         final String[] selectedIconPath = {null};
         
         btnSelectIcon.addActionListener(e -> {
@@ -472,8 +495,8 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                         lblIconPreview.setText("");
                     }
                     JOptionPane.showMessageDialog(dialog, 
-                        "Icon uploaded successfully!", 
-                        "Success", 
+                        "Ikon berhasil diunggah!", 
+                        "Sukses", 
                         JOptionPane.INFORMATION_MESSAGE);
                 }
             }
@@ -488,8 +511,8 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
         gbc.gridwidth = 2;
         JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         
-        JButton btnSave = new JButton("Save");
-        btnSave.setBackground(new Color(76, 175, 80));
+        JButton btnSave = new JButton("Simpan");
+        btnSave.setBackground(UiTheme.GREEN);
         btnSave.setForeground(Color.WHITE);
         btnSave.addActionListener(e -> {
             try {
@@ -504,8 +527,8 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                 
                 if (markerDAO.insertMarker(marker)) {
                     JOptionPane.showMessageDialog(dialog, 
-                        "Marker added successfully!", 
-                        "Success", 
+                        "Marker berhasil ditambahkan!", 
+                        "Sukses", 
                         JOptionPane.INFORMATION_MESSAGE);
                     dialog.dispose();
                     loadMarkers();
@@ -514,19 +537,19 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                     com.mycompany.peta_usu.utils.MapRefreshUtil.refreshMarkers();
                 } else {
                     JOptionPane.showMessageDialog(dialog, 
-                        "Failed to add marker", 
+                        "Gagal menambahkan marker", 
                         "Error", 
                         JOptionPane.ERROR_MESSAGE);
                 }
             } catch (NumberFormatException ex) {
                 JOptionPane.showMessageDialog(dialog, 
-                    "Invalid latitude or longitude", 
+                    "Latitude atau longitude tidak valid", 
                     "Error", 
                     JOptionPane.ERROR_MESSAGE);
             }
         });
         
-        JButton btnCancel = new JButton("Cancel");
+        JButton btnCancel = new JButton("Batal");
         btnCancel.addActionListener(e -> dialog.dispose());
         
         btnPanel.add(btnSave);
@@ -538,10 +561,11 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
     }
     
     private void editSelectedMarker() {
-        int selectedRow = markersTable.getSelectedRow();
+        int viewRow = markersTable.getSelectedRow();
+        int selectedRow = viewRow < 0 ? -1 : markersTable.convertRowIndexToModel(viewRow);
         if (selectedRow < 0) {
             JOptionPane.showMessageDialog(this, 
-                "Please select a marker to edit", 
+                "Pilih marker yang akan diedit", 
                 "Info", 
                 JOptionPane.INFORMATION_MESSAGE);
             return;
@@ -584,14 +608,14 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
             gbc.gridx = 0; gbc.gridy = 2;
             panel.add(new JLabel("Latitude:"), gbc);
             gbc.gridx = 1;
-            JTextField txtLat = new JTextField(String.format("%.6f", marker.getLatitude()), 20);
+            JTextField txtLat = new JTextField(String.format(java.util.Locale.US, "%.6f", marker.getLatitude()), 20);
             panel.add(txtLat, gbc);
             
             // Longitude
             gbc.gridx = 0; gbc.gridy = 3;
             panel.add(new JLabel("Longitude:"), gbc);
             gbc.gridx = 1;
-            JTextField txtLng = new JTextField(String.format("%.6f", marker.getLongitude()), 20);
+            JTextField txtLng = new JTextField(String.format(java.util.Locale.US, "%.6f", marker.getLongitude()), 20);
             panel.add(txtLng, gbc);
             
             // Deskripsi
@@ -618,7 +642,7 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
             JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
             
             JButton btnUpdate = new JButton("Update");
-            btnUpdate.setBackground(new Color(33, 150, 243));
+            btnUpdate.setBackground(UiTheme.INFO);
             btnUpdate.setForeground(Color.WHITE);
             btnUpdate.addActionListener(e -> {
                 try {
@@ -626,17 +650,17 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                     double lng = Double.parseDouble(txtLng.getText());
                     
                     // Validate coordinates are within USU area
-                    if (lat < 3.55 || lat > 3.58 || lng < 98.65 || lng > 98.67) {
+                    if (!isWithinUSUArea(lat, lng)) {
                         String message = String.format(
                             "<html><body style='width: 350px'>" +
-                            "<h3>⚠️ Koordinat Di Luar Area USU!</h3>" +
+                            "<h3>Koordinat Di Luar Area USU!</h3>" +
                             "<p><b>Koordinat yang dimasukkan:</b><br>" +
                             "Latitude: %.6f<br>" +
                             "Longitude: %.6f</p>" +
                             "<p><b>Batas Area USU:</b><br>" +
                             "Latitude: 3.55 - 3.58<br>" +
                             "Longitude: 98.65 - 98.67</p>" +
-                            "<p style='color: red'><b>⚠️ PERINGATAN:</b> Koordinat di luar area USU dapat " +
+                            "<p style='color: red'><b>PERINGATAN:</b> Koordinat di luar area USU dapat " +
                             "menyebabkan masalah routing (rute jarak jauh/internasional)!</p>" +
                             "<p>Apakah Anda yakin ingin melanjutkan?</p>" +
                             "</body></html>",
@@ -662,7 +686,7 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                     
                     if (markerDAO.updateMarker(marker)) {
                         String successMessage = String.format(
-                            "<html><b>✅ Marker berhasil diupdate!</b><br><br>" +
+                            "<html><b>Marker berhasil diupdate!</b><br><br>" +
                             "Nama: %s<br>" +
                             "Koordinat: %.6f, %.6f</html>",
                             marker.getMarkerName(), marker.getLatitude(), marker.getLongitude()
@@ -675,20 +699,20 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                         loadMarkers();
                     } else {
                         JOptionPane.showMessageDialog(editDialog, 
-                            "<html><b>❌ Gagal mengupdate marker!</b><br><br>" +
+                            "<html><b>Gagal mengupdate marker!</b><br><br>" +
                             "Silakan coba lagi atau periksa log error.</html>", 
                             "Error", 
                             JOptionPane.ERROR_MESSAGE);
                     }
                 } catch (NumberFormatException ex) {
                     JOptionPane.showMessageDialog(editDialog, 
-                        "Invalid coordinates. Please enter valid numbers.", 
+                        "Koordinat tidak valid. Isi dengan angka.", 
                         "Error", 
                         JOptionPane.ERROR_MESSAGE);
                 }
             });
             
-            JButton btnCancel = new JButton("Cancel");
+            JButton btnCancel = new JButton("Batal");
             btnCancel.addActionListener(e -> editDialog.dispose());
             
             btnPanel.add(btnUpdate);
@@ -701,18 +725,19 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
     }
     
     private void deleteSelectedMarker() {
-        int selectedRow = markersTable.getSelectedRow();
+        int viewRow = markersTable.getSelectedRow();
+        int selectedRow = viewRow < 0 ? -1 : markersTable.convertRowIndexToModel(viewRow);
         if (selectedRow < 0) {
             JOptionPane.showMessageDialog(this, 
-                "Please select a marker to delete", 
+                "Pilih marker yang akan dihapus", 
                 "Info", 
                 JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         
         int confirm = JOptionPane.showConfirmDialog(this, 
-            "Are you sure you want to delete this marker?", 
-            "Confirm Delete", 
+            "Yakin ingin menghapus marker ini?", 
+            "Konfirmasi Hapus", 
             JOptionPane.YES_NO_OPTION);
         
         if (confirm == JOptionPane.YES_OPTION) {
@@ -720,13 +745,13 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
             
             if (markerDAO.deleteMarker(markerId)) {
                 JOptionPane.showMessageDialog(this, 
-                    "Marker deleted successfully!", 
-                    "Success", 
+                    "Marker berhasil dihapus!", 
+                    "Sukses", 
                     JOptionPane.INFORMATION_MESSAGE);
                 loadMarkers();
             } else {
                 JOptionPane.showMessageDialog(this, 
-                    "Failed to delete marker", 
+                    "Gagal menghapus marker", 
                     "Error", 
                     JOptionPane.ERROR_MESSAGE);
             }
@@ -738,7 +763,7 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
      */
     private void showAddMarkerDialogAt(double latitude, double longitude) {
         JDialog dialog = new JDialog((Frame) SwingUtilities.getWindowAncestor(this), 
-            "Add Marker at Map Position", true);
+            "Tambah Marker di Posisi Ini", true);
         dialog.setSize(400, 350);
         dialog.setLocationRelativeTo(this);
         
@@ -750,14 +775,14 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
         
         // Name
         gbc.gridx = 0; gbc.gridy = 0;
-        panel.add(new JLabel("Marker Name:"), gbc);
+        panel.add(new JLabel("Nama:"), gbc);
         gbc.gridx = 1;
         JTextField txtName = new JTextField(20);
         panel.add(txtName, gbc);
         
         // Type
         gbc.gridx = 0; gbc.gridy = 1;
-        panel.add(new JLabel("Type:"), gbc);
+        panel.add(new JLabel("Tipe:"), gbc);
         gbc.gridx = 1;
         JComboBox<String> cboType = new JComboBox<>(new String[]{
             "Building", "Fakultas", "Gedung", "Fasilitas"
@@ -780,7 +805,7 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
         
         // Description
         gbc.gridx = 0; gbc.gridy = 4;
-        panel.add(new JLabel("Description:"), gbc);
+        panel.add(new JLabel("Deskripsi:"), gbc);
         gbc.gridx = 1;
         JTextArea txtDesc = new JTextArea(3, 20);
         JScrollPane scrollDesc = new JScrollPane(txtDesc);
@@ -790,16 +815,16 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
         gbc.gridx = 0; gbc.gridy = 5; gbc.gridwidth = 2;
         JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         
-        JButton btnSave = new JButton("Save Marker");
-        btnSave.setBackground(new Color(76, 175, 80));
+        JButton btnSave = new JButton("Simpan Marker");
+        btnSave.setBackground(UiTheme.GREEN);
         btnSave.setForeground(Color.WHITE);
         btnSave.addActionListener(e -> {
             try {
                 String name = txtName.getText().trim();
                 if (name.isEmpty()) {
                     JOptionPane.showMessageDialog(dialog, 
-                        "Marker name cannot be empty!", 
-                        "Validation Error", 
+                        "Nama marker tidak boleh kosong!", 
+                        "Validasi", 
                         JOptionPane.WARNING_MESSAGE);
                     return;
                 }
@@ -812,13 +837,9 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                     int confirm = JOptionPane.showConfirmDialog(dialog,
                         String.format(
                             "<html><body style='width: 300px;'>" +
-                            "<h3 style='color: red;'>⚠️ Koordinat Di Luar Area USU!</h3>" +
-                            "<p><b>Latitude:</b> %.6f (Valid: 3.55 - 3.58)</p>" +
-                            "<p><b>Longitude:</b> %.6f (Valid: 98.65 - 98.67)</p>" +
-                            "<p><b>Area USU Medan:</b><br>" +
-                            "Lat: 3.55° - 3.58° N<br>" +
-                            "Lng: 98.65° - 98.67° E</p>" +
-                            "<p style='color: #d32f2f;'><b>Koordinat ini akan menyebabkan rute Google Maps error!</b></p>" +
+                            "<h3 style='color: red;'>Koordinat Di Luar Area USU!</h3>" +
+                            "<p><b>Latitude:</b> %.6f</p>" +
+                            "<p><b>Longitude:</b> %.6f</p>" +
                             "<p>Apakah Anda yakin ingin menyimpan koordinat di luar area USU?</p>" +
                             "</body></html>",
                             lat, lng
@@ -845,14 +866,14 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                     JOptionPane.showMessageDialog(dialog, 
                         String.format(
                             "<html><body style='width: 250px;'>" +
-                            "<h3 style='color: green;'>✅ Marker Berhasil Ditambahkan!</h3>" +
+                            "<h3 style='color: green;'>Marker Berhasil Ditambahkan!</h3>" +
                             "<p><b>Nama:</b> %s</p>" +
                             "<p><b>Koordinat:</b><br>Lat: %.6f<br>Lng: %.6f</p>" +
                             "<p style='color: #0066cc;'><i>Marker dapat digunakan untuk routing</i></p>" +
                             "</body></html>",
                             name, lat, lng
                         ),
-                        "Success", 
+                        "Sukses", 
                         JOptionPane.INFORMATION_MESSAGE);
                     dialog.dispose();
                     loadMarkers();
@@ -861,25 +882,25 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                     com.mycompany.peta_usu.utils.MapRefreshUtil.refreshMarkers();
                 } else {
                     JOptionPane.showMessageDialog(dialog, 
-                        "Failed to add marker to database", 
+                        "Gagal menambahkan marker ke database", 
                         "Error", 
                         JOptionPane.ERROR_MESSAGE);
                 }
             } catch (NumberFormatException ex) {
                 JOptionPane.showMessageDialog(dialog, 
                     "<html><body style='width: 250px;'>" +
-                    "<h3 style='color: red;'>❌ Format Koordinat Salah!</h3>" +
+                    "<h3 style='color: red;'>Format Koordinat Salah!</h3>" +
                     "<p>Koordinat harus berupa angka desimal.</p>" +
                     "<p><b>Contoh format yang benar:</b><br>" +
                     "Latitude: 3.569300<br>" +
                     "Longitude: 98.656400</p>" +
                     "</body></html>", 
-                    "Invalid Format", 
+                    "Format Salah", 
                     JOptionPane.ERROR_MESSAGE);
             }
         });
         
-        JButton btnCancel = new JButton("Cancel");
+        JButton btnCancel = new JButton("Batal");
         btnCancel.addActionListener(e -> dialog.dispose());
         
         btnPanel.add(btnSave);
@@ -912,7 +933,7 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
             
             // Dialog untuk input nama dan deskripsi
             JDialog inputDialog = new JDialog((Frame) SwingUtilities.getWindowAncestor(this), 
-                "Add Building/Marker", true);
+                "Tambah Gedung/Marker", true);
             inputDialog.setSize(400, 300);
             inputDialog.setLocationRelativeTo(this);
             
@@ -952,8 +973,8 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
             gbc.gridx = 0; gbc.gridy = 3; gbc.gridwidth = 2;
             JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
             
-            JButton btnSave = new JButton("Upload & Add to Map");
-            btnSave.setBackground(new Color(33, 150, 243));
+            JButton btnSave = new JButton("Simpan ke Peta");
+            btnSave.setBackground(UiTheme.INFO);
             btnSave.setForeground(Color.WHITE);
             btnSave.addActionListener(e -> {
                 String name = txtName.getText().trim();
@@ -962,7 +983,7 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                 if (name.isEmpty()) {
                     JOptionPane.showMessageDialog(inputDialog, 
                         "Nama gedung tidak boleh kosong!", 
-                        "Validation Error", 
+                        "Validasi", 
                         JOptionPane.WARNING_MESSAGE);
                     return;
                 }
@@ -977,8 +998,8 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                     // Validate coordinates in USU area
                     if (!isWithinUSUArea(centerPos.getLatitude(), centerPos.getLongitude())) {
                         JOptionPane.showMessageDialog(inputDialog,
-                            "Marker harus berada di dalam area USU!\nDrag marker ke dalam kampus USU.",
-                            "Outside USU Area",
+                            "Marker harus berada di dalam area USU!\nGeser marker ke dalam kampus USU.",
+                            "Di Luar Area USU",
                             JOptionPane.WARNING_MESSAGE);
                         // Still allow but warn
                     }
@@ -988,15 +1009,15 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                     marker.setMarkerType((String) cboType.getSelectedItem());
                     marker.setLatitude(centerPos.getLatitude());
                     marker.setLongitude(centerPos.getLongitude());
-                    marker.setDescription(desc.isEmpty() ? "Drag to position" : desc);
+                    marker.setDescription(desc.isEmpty() ? "" : desc);
                     marker.setIconPath(iconPath);
                     marker.setIconName(selectedFile.getName());
                     marker.setCreatedBy(currentUserId);
                     
                     if (markerDAO.insertMarker(marker)) {
                         JOptionPane.showMessageDialog(inputDialog,
-                            "Icon uploaded! Drag marker to position gedung di map.",
-                            "Success",
+                            "Marker ditambahkan! Geser ikon ke posisi gedung di peta.",
+                            "Sukses",
                             JOptionPane.INFORMATION_MESSAGE);
                         inputDialog.dispose();
                         loadMarkers();
@@ -1005,20 +1026,20 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                         com.mycompany.peta_usu.utils.MapRefreshUtil.refreshMarkers();
                     } else {
                         JOptionPane.showMessageDialog(inputDialog,
-                            "Failed to add marker",
+                            "Gagal menambahkan marker",
                             "Error",
                             JOptionPane.ERROR_MESSAGE);
                     }
                 } catch (Exception ex) {
                     JOptionPane.showMessageDialog(inputDialog,
-                        "Error uploading icon: " + ex.getMessage(),
+                        "Gagal mengunggah ikon: " + ex.getMessage(),
                         "Error",
                         JOptionPane.ERROR_MESSAGE);
                     ex.printStackTrace();
                 }
             });
             
-            JButton btnCancel = new JButton("Cancel");
+            JButton btnCancel = new JButton("Batal");
             btnCancel.addActionListener(e -> inputDialog.dispose());
             
             btnPanel.add(btnSave);
@@ -1034,13 +1055,7 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
      * Check if coordinates are within USU area
      */
     private boolean isWithinUSUArea(double lat, double lng) {
-        // USU Campus approximate bounds
-        double minLat = 3.555;
-        double maxLat = 3.575;
-        double minLng = 98.650;
-        double maxLng = 98.675;
-        
-        return lat >= minLat && lat <= maxLat && lng >= minLng && lng <= maxLng;
+        return CampusArea.getInstance().contains(lat, lng);
     }
     
     /**
@@ -1054,9 +1069,10 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                 marker.setLongitude(waypoint.getPosition().getLongitude());
                 
                 if (markerDAO.updateMarker(marker)) {
-                    System.out.println("Marker position saved: " + marker.getMarkerName() + 
+                    System.out.println("Posisi marker disimpan: " + marker.getMarkerName() + 
                         " at " + marker.getLatitude() + ", " + marker.getLongitude());
                     loadMarkers(); // Refresh table
+                    com.mycompany.peta_usu.utils.MapRefreshUtil.refreshMarkers();
                 }
             }
         } catch (Exception ex) {
@@ -1142,7 +1158,7 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                     try {
                         File iconFile = new File(wp.getIconPath());
                         if (iconFile.exists()) {
-                            Image icon = ImageIO.read(iconFile);
+                            Image icon = iconCache.computeIfAbsent(iconFile.getPath(), path -> new ImageIcon(path).getImage());
                             g.drawImage(icon, x - iconHalf, y - iconSize, iconSize, iconSize, null);
                         } else {
                             drawDefaultMarker(g, x, y, wp, zoomFactor);
@@ -1157,11 +1173,12 @@ public class AdminMapPanel extends JPanel {  // ← INHERITANCE dari javax.swing
                 // Draw label with scaled font
                 int fontSize = Math.max(8, (int)(10 * zoomFactor));
                 g.setColor(Color.BLACK);
-                g.setFont(new Font("Arial", Font.BOLD, fontSize));
+                g.setFont(UiTheme.font(Font.BOLD, fontSize));
                 FontMetrics fm = g.getFontMetrics();
                 int textWidth = fm.stringWidth(wp.getName());
-                g.fillRect(x - textWidth/2 - 2, y + 5, textWidth + 4, fm.getHeight());
-                g.setColor(Color.WHITE);
+                g.setColor(new Color(255, 255, 255, 230));
+                g.fillRoundRect(x - textWidth/2 - 5, y + 5, textWidth + 10, fm.getHeight(), 8, 8);
+                g.setColor(UiTheme.TEXT);
                 g.drawString(wp.getName(), x - textWidth/2, y + 5 + fm.getAscent());
             }
             
