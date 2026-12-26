@@ -3,6 +3,8 @@ package com.mycompany.peta_usu.models;
 import java.sql.Date;
 import java.sql.Time;
 import java.sql.Timestamp;
+import java.time.LocalDate;
+import java.time.LocalTime;
 
 /**
  * RoadClosure Model Class
@@ -216,11 +218,18 @@ public class RoadClosure {
     public boolean isCurrentlyActive() {
         if (!isActive) return false;
         
-        java.util.Date now = new java.util.Date();
+        // Bandingkan per HARI, supaya hari terakhir penutupan masih dihitung ditutup
+        LocalDate today = LocalDate.now();
+        if (startDate != null && today.isBefore(startDate.toLocalDate())) return false;
+        if (endDate != null && today.isAfter(endDate.toLocalDate())) return false;
         
-        // Check date range
-        if (startDate != null && now.before(startDate)) return false;
-        if (endDate != null && now.after(endDate)) return false;
+        // Jam penutupan harian (opsional), boleh melewati tengah malam
+        if (startTime != null && endTime != null && !startTime.equals(endTime)) {
+            LocalTime now = LocalTime.now();
+            boolean afterStart = !now.isBefore(startTime.toLocalTime());
+            boolean beforeEnd = now.isBefore(endTime.toLocalTime());
+            return startTime.before(endTime) ? afterStart && beforeEnd : afterStart || beforeEnd;
+        }
         
         return true;
     }

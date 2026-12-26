@@ -198,7 +198,9 @@ public class RoadClosureDAO {
                     "FROM road_closures rc " +
                     "JOIN roads r ON rc.road_id = r.road_id " +
                     "LEFT JOIN users u ON rc.created_by = u.user_id " +
-                    "WHERE rc.closure_type = ? AND rc.is_active = TRUE";
+                    "WHERE rc.closure_type = ? AND rc.is_active = TRUE " +
+                    "AND (rc.end_date IS NULL OR rc.end_date >= CURDATE()) " +
+                    "ORDER BY rc.created_at DESC";
         
         try (Connection connection = DatabaseConnection.getInstance().getConnection();
              PreparedStatement pstmt = connection.prepareStatement(sql)) {
