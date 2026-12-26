@@ -91,16 +91,16 @@ public class BuildingInfoDialog extends JDialog {  // ← INHERITANCE dari javax
     private JPanel createHeaderPanel() {
         JPanel panel = new JPanel(new BorderLayout(10, 10));
         panel.setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
-        panel.setBackground(new Color(56, 136, 96));
+        panel.setBackground(UiTheme.GREEN);
         
         // Building name and code
         JLabel lblName = new JLabel(building.getBuildingName());
-        lblName.setFont(new Font("Arial", Font.BOLD, 24));
+        lblName.setFont(UiTheme.font(Font.BOLD, 24));
         lblName.setForeground(Color.WHITE);
         
         JLabel lblCode = new JLabel(building.getBuildingCode() + " - " + 
             building.getBuildingType().getValue());
-        lblCode.setFont(new Font("Arial", Font.PLAIN, 14));
+        lblCode.setFont(UiTheme.font(Font.PLAIN, 14));
         lblCode.setForeground(Color.WHITE);
         
         JPanel textPanel = new JPanel(new GridLayout(2, 1));

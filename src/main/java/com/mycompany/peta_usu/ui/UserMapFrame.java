@@ -77,15 +77,15 @@ public class UserMapFrame extends JFrame {  // ← INHERITANCE dari javax.swing.
     
     private JPanel createHeaderPanel() {
         JPanel panel = new JPanel(new BorderLayout());
-        panel.setBackground(new Color(56, 136, 96));
+        panel.setBackground(UiTheme.GREEN);
         panel.setBorder(BorderFactory.createEmptyBorder(15, 20, 15, 20));
         
         JLabel titleLabel = new JLabel("PetaUSU - Navigasi Kampus USU");
-        titleLabel.setFont(new Font("Arial", Font.BOLD, 24));
+        titleLabel.setFont(UiTheme.font(Font.BOLD, 24));
         titleLabel.setForeground(Color.WHITE);
         
         JLabel subtitleLabel = new JLabel("Universitas Sumatera Utara");
-        subtitleLabel.setFont(new Font("Arial", Font.PLAIN, 14));
+        subtitleLabel.setFont(UiTheme.font(Font.PLAIN, 14));
         subtitleLabel.setForeground(new Color(220, 255, 220));
         
         JPanel textPanel = new JPanel(new GridLayout(2, 1));
@@ -96,8 +96,8 @@ public class UserMapFrame extends JFrame {  // ← INHERITANCE dari javax.swing.
         panel.add(textPanel, BorderLayout.WEST);
         
         // Info button
-        JButton btnInfo = new JButton("ℹ About");
-        btnInfo.setBackground(new Color(33, 150, 243));
+        JButton btnInfo = new JButton("About");
+        btnInfo.setBackground(UiTheme.INFO);
         btnInfo.setForeground(Color.WHITE);
         btnInfo.addActionListener(e -> showAboutDialog());
         
@@ -126,7 +126,7 @@ public class UserMapFrame extends JFrame {  // ← INHERITANCE dari javax.swing.
         });
         
         JPanel searchFieldPanel = new JPanel(new BorderLayout());
-        searchFieldPanel.add(new JLabel("🔍 Search: "), BorderLayout.WEST);
+        searchFieldPanel.add(new JLabel("Search: "), BorderLayout.WEST);
         searchFieldPanel.add(searchField, BorderLayout.CENTER);
         
         searchPanel.add(searchFieldPanel, BorderLayout.NORTH);
@@ -164,10 +164,10 @@ public class UserMapFrame extends JFrame {  // ← INHERITANCE dari javax.swing.
         // Buttons panel
         JPanel buttonsPanel = new JPanel(new GridLayout(2, 1, 5, 5));
         
-        JButton btnShowInfo = new JButton("📋 Show Details");
+        JButton btnShowInfo = new JButton("Show Details");
         btnShowInfo.addActionListener(e -> showBuildingDetails());
         
-        JButton btnRefresh = new JButton("🔄 Refresh Map");
+        JButton btnRefresh = new JButton("Refresh Map");
         btnRefresh.addActionListener(e -> refreshMap());
         
         buttonsPanel.add(btnShowInfo);
@@ -197,7 +197,7 @@ public class UserMapFrame extends JFrame {  // ← INHERITANCE dari javax.swing.
         panel.setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
         
         JLabel lblFooter = new JLabel("© 2025 PetaUSU - Click on building name to view details");
-        lblFooter.setFont(new Font("Arial", Font.PLAIN, 11));
+        lblFooter.setFont(UiTheme.font(Font.PLAIN, 11));
         lblFooter.setForeground(Color.GRAY);
         
         panel.add(lblFooter);
@@ -359,13 +359,7 @@ public class UserMapFrame extends JFrame {  // ← INHERITANCE dari javax.swing.
      * Test main
      */
     public static void main(String[] args) {
-        // Set look and feel
-        try {
-            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        
+        UiTheme.install();
         launch();
     }
 }

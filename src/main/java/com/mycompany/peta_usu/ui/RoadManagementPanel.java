@@ -44,8 +44,8 @@ public class RoadManagementPanel extends JPanel {  // ← INHERITANCE dari javax
         setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
         
         // Title
-        JLabel title = new JLabel("🛣️ Manajemen Jalan Kampus");
-        title.setFont(new Font("Arial", Font.BOLD, 24));
+        JLabel title = new JLabel("Manajemen Jalan Kampus");
+        title.setFont(UiTheme.font(Font.BOLD, 24));
         add(title, BorderLayout.NORTH);
         
         // Table
@@ -125,27 +125,27 @@ public class RoadManagementPanel extends JPanel {  // ← INHERITANCE dari javax
         JPanel buttonPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 10));
         buttonPanel.setBackground(Color.WHITE);
         
-        btnAdd = new JButton("➕ Tambah");
+        btnAdd = new JButton("Tambah");
         btnAdd.setBackground(new Color(40, 167, 69));
         btnAdd.setForeground(Color.WHITE);
         btnAdd.addActionListener(e -> addRoad());
         
-        btnUpdate = new JButton("✏️ Update");
+        btnUpdate = new JButton("Update");
         btnUpdate.setBackground(new Color(0, 123, 255));
         btnUpdate.setForeground(Color.WHITE);
         btnUpdate.setEnabled(false);
         btnUpdate.addActionListener(e -> updateRoad());
         
-        btnDelete = new JButton("🗑️ Hapus");
-        btnDelete.setBackground(new Color(220, 53, 69));
+        btnDelete = new JButton("Hapus");
+        btnDelete.setBackground(UiTheme.DANGER);
         btnDelete.setForeground(Color.WHITE);
         btnDelete.setEnabled(false);
         btnDelete.addActionListener(e -> deleteRoad());
         
-        btnClear = new JButton("🔄 Bersihkan");
+        btnClear = new JButton("Bersihkan");
         btnClear.addActionListener(e -> clearForm());
         
-        btnRefresh = new JButton("♻️ Muat Ulang");
+        btnRefresh = new JButton("Muat Ulang");
         btnRefresh.addActionListener(e -> loadRoads());
         
         buttonPanel.add(btnAdd);
