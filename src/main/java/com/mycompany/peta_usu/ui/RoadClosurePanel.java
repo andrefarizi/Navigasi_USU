@@ -6,6 +6,8 @@ import com.mycompany.peta_usu.models.RoadClosure;
 import com.mycompany.peta_usu.models.Road;
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
+import java.time.LocalDate;
+import com.mycompany.peta_usu.utils.MapRefreshUtil;
 import java.awt.*;
 import java.awt.geom.*;
 import java.sql.Date;
@@ -37,6 +39,9 @@ import org.jxmapviewer.viewer.*;
  * @author PETA_USU Team
  */
 public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.swing.JPanel
+    private static final Color CLOSED_COLOR = new Color(0xD32F2F);
+    private static final Color TEMPORARY_COLOR = new Color(0xFB8C00);
+    private static final Color ONE_WAY_COLOR = new Color(0x3949AB);
     
     // ========== ENCAPSULATION: Field PRIVATE ==========
     private RoadClosureDAO closureDAO;  // ← PRIVATE: Database access
@@ -65,45 +70,56 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
         
         initComponents();
         loadClosures();
+        // Data bisa berubah dari menu lain, jadi muat ulang setiap panel dibuka
+        addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentShown(java.awt.event.ComponentEvent e) {
+                loadClosures();
+            }
+        });
     }
     
     private void initComponents() {
-        setLayout(new BorderLayout(10, 10));
-        setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        setLayout(new BorderLayout(0, 16));
+        setBackground(UiTheme.BACKGROUND);
+        setBorder(BorderFactory.createEmptyBorder(24, 26, 20, 26));
         
-        // Top panel
-        JPanel topPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 5));
-        topPanel.setBackground(new Color(56, 136, 96));
-        
-        JLabel lblTitle = new JLabel("Manajemen Penutupan Jalan");
-        lblTitle.setFont(new Font("Arial", Font.BOLD, 18));
-        lblTitle.setForeground(Color.WHITE);
-        topPanel.add(lblTitle);
-        
-        add(topPanel, BorderLayout.NORTH);
+        add(UiTheme.pageHeader("Penutupan Jalan",
+            "Rute pengguna otomatis menghindari jalan yang berstatus Berlaku."), BorderLayout.NORTH);
         
         // Split pane: Map on left, Table on right
         JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
-        splitPane.setDividerLocation(600);
+        splitPane.setDividerLocation(440);
+        splitPane.setResizeWeight(0.5);
+        splitPane.setBorder(null);
         splitPane.setLeftComponent(createMapPanel());
         splitPane.setRightComponent(createTablePanel());
         
         add(splitPane, BorderLayout.CENTER);
         
-        // Bottom - Info
-        JPanel bottomPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        JLabel infoLabel = new JLabel("🔴 Merah = Tertutup Permanen  🟠 Orange = Tertutup Sementara  🔵 Biru = Satu Arah  ⚫ Hitam = Normal");
-        bottomPanel.add(infoLabel);
+        // Bottom - Legenda
+        JPanel bottomPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 16, 0));
+        bottomPanel.setOpaque(false);
+        bottomPanel.add(legendItem("Ditutup permanen", CLOSED_COLOR));
+        bottomPanel.add(legendItem("Ditutup sementara", TEMPORARY_COLOR));
+        bottomPanel.add(legendItem("Satu arah", ONE_WAY_COLOR));
+        bottomPanel.add(legendItem("Normal", Color.BLACK));
         add(bottomPanel, BorderLayout.SOUTH);
+    }
+    
+    private static JLabel legendItem(String text, Color color) {
+        JLabel label = new JLabel("\u25CF " + text);
+        label.setForeground(color);
+        return label;
     }
     
     private JPanel createMapPanel() {
         JPanel panel = new JPanel(new BorderLayout());
-        panel.setBorder(BorderFactory.createTitledBorder("Peta Jalan Tertutup"));
+        panel.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 8));
         
         // Create map viewer with Google Maps
         // ========== POLYMORPHISM: Anonymous TileFactoryInfo ==========
-        TileFactoryInfo info = new TileFactoryInfo(0, 17, 17, 256, true, true,
+        TileFactoryInfo info = new TileFactoryInfo(0, 19, 19, 256, true, true,
                 "http://mt0.google.com/vt/lyrs=m", "x", "y", "z") {
             @Override  // ← POLYMORPHISM: Override getTileUrl untuk Google Maps
             public String getTileUrl(int x, int y, int zoom) {
@@ -118,9 +134,9 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
         mapViewer.setTileFactory(tileFactory);
         
         // Set center to USU Campus (Medan)
-        GeoPosition centerUSU = new GeoPosition(3.5678, 98.6532);
+        GeoPosition centerUSU = com.mycompany.peta_usu.services.CampusArea.getInstance().getCenter();
         mapViewer.setAddressLocation(centerUSU);
-        mapViewer.setZoom(5);
+        mapViewer.setZoom(3);
         
         // Mouse listeners for pan and zoom
         PanMouseInputListener panListener = new PanMouseInputListener(mapViewer);
@@ -129,8 +145,9 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
         mapViewer.addMouseWheelListener(new ZoomMouseWheelListenerCursor(mapViewer));
         
         // Add road painter to show roads with closure status
-        mapViewer.setOverlayPainter(createRoadPainter());
+        mapViewer.setOverlayPainter(CampusOutline.under(createRoadPainter()));
         
+        mapViewer.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
         panel.add(mapViewer, BorderLayout.CENTER);
         
         return panel;
@@ -214,59 +231,32 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
      * Decode Google Maps encoded polyline
      */
     private List<GeoPosition> decodePolyline(String encoded) {
-        List<GeoPosition> points = new ArrayList<>();
-        int index = 0, len = encoded.length();
-        int lat = 0, lng = 0;
-        
-        while (index < len) {
-            int b, shift = 0, result = 0;
-            do {
-                b = encoded.charAt(index++) - 63;
-                result |= (b & 0x1f) << shift;
-                shift += 5;
-            } while (b >= 0x20);
-            int dlat = ((result & 1) != 0 ? ~(result >> 1) : (result >> 1));
-            lat += dlat;
-            
-            shift = 0;
-            result = 0;
-            do {
-                b = encoded.charAt(index++) - 63;
-                result |= (b & 0x1f) << shift;
-                shift += 5;
-            } while (b >= 0x20);
-            int dlng = ((result & 1) != 0 ? ~(result >> 1) : (result >> 1));
-            lng += dlng;
-            
-            points.add(new GeoPosition(lat / 1E5, lng / 1E5));
-        }
-        
-        return points;
+        return com.mycompany.peta_usu.services.GeoUtils.decodePolyline(encoded);
     }
     
     private Color getRoadColor(Road road) {
         // Check road type first (CLOSED type = always red)
         if (road.getRoadType() == Road.RoadType.CLOSED) {
-            return new Color(220, 20, 60); // Red - CLOSED type
+            return CLOSED_COLOR; // Red - CLOSED type
         }
         
         // Check if road has active closure
         for (RoadClosure closure : currentClosures) {
-            if (closure.getRoadId() == road.getRoadId() && closure.isActive()) {
+            if (closure.getRoadId() == road.getRoadId() && closure.isCurrentlyActive()) {
                 switch (closure.getClosureType()) {
                     case PERMANENT:
-                        return new Color(220, 20, 60); // Red
+                        return CLOSED_COLOR; // Red
                     case TEMPORARY:
-                        return new Color(255, 165, 0); // Orange
+                        return TEMPORARY_COLOR; // Orange
                     case ONE_WAY:
-                        return new Color(30, 144, 255); // Blue
+                        return ONE_WAY_COLOR; // Blue
                 }
             }
         }
         
         // Check road type for ONE_WAY
         if (road.getRoadType() == Road.RoadType.ONE_WAY) {
-            return new Color(30, 144, 255); // Blue - ONE_WAY type
+            return ONE_WAY_COLOR; // Blue - ONE_WAY type
         }
         
         // Default: normal road (black)
@@ -277,7 +267,7 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
         for (RoadClosure closure : currentClosures) {
             if (closure.getRoadId() == road.getRoadId() && 
                 closure.getClosureType() == RoadClosure.ClosureType.ONE_WAY &&
-                closure.isActive()) {
+                closure.isCurrentlyActive()) {
                 return true;
             }
         }
@@ -324,7 +314,7 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
         panel.add(filterPanel, BorderLayout.NORTH);
         
         // Table
-        String[] columns = {"ID", "Nama Jalan", "Tipe", "Alasan", "Tanggal Mulai", "Tanggal Selesai", "Aktif"};
+        String[] columns = {"ID", "Nama Jalan", "Tipe", "Alasan", "Mulai", "Selesai", "Status"};
         tableModel = new DefaultTableModel(columns, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
@@ -335,6 +325,11 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
         closuresTable = new JTable(tableModel);
         closuresTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         
+        int[] widths = {35, 110, 80, 110, 80, 80, 70};
+        for (int i = 0; i < widths.length; i++) {
+            closuresTable.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
+        }
+        
         JScrollPane scrollPane = new JScrollPane(closuresTable);
         panel.add(scrollPane, BorderLayout.CENTER);
         
@@ -342,7 +337,7 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
         JPanel buttonsPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         
         btnAddClosure = new JButton("Tambah Penutupan");
-        btnAddClosure.setBackground(new Color(76, 175, 80));
+        btnAddClosure.setBackground(UiTheme.GREEN);
         btnAddClosure.setForeground(Color.WHITE);
         btnAddClosure.addActionListener(e -> showAddClosureDialog());
         
@@ -350,7 +345,7 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
         btnEditClosure.addActionListener(e -> editSelectedClosure());
         
         btnDeleteClosure = new JButton("Hapus");
-        btnDeleteClosure.setBackground(new Color(244, 67, 54));
+        btnDeleteClosure.setBackground(UiTheme.DANGER);
         btnDeleteClosure.setForeground(Color.WHITE);
         btnDeleteClosure.addActionListener(e -> deleteSelectedClosure());
         
@@ -365,17 +360,21 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
     
     private void loadClosures() {
         tableModel.setRowCount(0);
+        allRoads = roadDAO.getAllRoads(); // Jalan bisa baru ditambah dari Peta Jalan
         currentClosures = closureDAO.getActiveClosures();
         
         for (RoadClosure closure : currentClosures) {
+            if (!matchesFilter(closure)) {
+                continue;
+            }
             tableModel.addRow(new Object[]{
                 closure.getClosureId(),
                 closure.getRoadName(),
-                closure.getClosureType().getValue(),
+                typeLabel(closure.getClosureType()),
                 closure.getReason(),
                 closure.getStartDate(),
                 closure.getEndDate(),
-                closure.isActive() ? "Ya" : "Tidak"
+                statusOf(closure)
             });
         }
         
@@ -386,47 +385,45 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
     }
     
     private void filterClosures() {
-        String selected = (String) cboClosureType.getSelectedItem();
-        
-        if ("Semua".equals(selected)) {
-            loadClosures();
-            return;
+        loadClosures();
+    }
+    
+    /** Sesuai pilihan "Filter Tipe"; peta tetap menampilkan semua penutupan. */
+    private boolean matchesFilter(RoadClosure closure) {
+        Object selected = cboClosureType.getSelectedItem();
+        return "Semua".equals(selected) || typeLabel(closure.getClosureType()).equals(selected);
+    }
+    
+    /** Nama tipe seperti yang tampil di pilihan dialog. */
+    private static String typeLabel(RoadClosure.ClosureType type) {
+        return switch (type) {
+            case TEMPORARY -> "Sementara";
+            case PERMANENT -> "Permanen";
+            case ONE_WAY -> "Satu Arah";
+        };
+    }
+    
+    /** Isi tanggal penutupan; tanggal selesai kosong berarti tanpa batas waktu. */
+    private static void applyDates(RoadClosure closure, String start, String end) {
+        Date startDate;
+        Date endDate;
+        try {
+            startDate = start.isEmpty() ? null : Date.valueOf(start);
+            endDate = end.isEmpty() ? null : Date.valueOf(end);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("tanggal harus berformat YYYY-MM-DD, contoh " + LocalDate.now());
         }
-        
-        tableModel.setRowCount(0);
-        RoadClosure.ClosureType type = null;
-        
-        switch (selected) {
-            case "Sementara":
-                type = RoadClosure.ClosureType.TEMPORARY;
-                break;
-            case "Permanen":
-                type = RoadClosure.ClosureType.PERMANENT;
-                break;
-            case "Satu Arah":
-                type = RoadClosure.ClosureType.ONE_WAY;
-                break;
+        if (startDate != null && endDate != null && endDate.before(startDate)) {
+            throw new IllegalArgumentException("tanggal selesai lebih awal dari tanggal mulai");
         }
-        
-        if (type != null) {
-            currentClosures = closureDAO.getClosuresByType(type);
-            for (RoadClosure closure : currentClosures) {
-                tableModel.addRow(new Object[]{
-                    closure.getClosureId(),
-                    closure.getRoadName(),
-                    closure.getClosureType().getValue(),
-                    closure.getReason(),
-                    closure.getStartDate(),
-                    closure.getEndDate(),
-                    closure.isActive() ? "Ya" : "Tidak"
-                });
-            }
-        }
-        
-        // Refresh map
-        if (mapViewer != null) {
-            mapViewer.repaint();
-        }
+        closure.setStartDate(startDate);
+        closure.setEndDate(endDate);
+    }
+    
+    /** Status penutupan hari ini, supaya admin tahu mana yang sedang berlaku. */
+    private static String statusOf(RoadClosure closure) {
+        if (closure.isCurrentlyActive()) return "Berlaku";
+        return closure.isActive() ? "Terjadwal" : "Tidak";
     }
     
     private void showAddClosureDialog() {
@@ -474,18 +471,18 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
         
         // Start Date
         gbc.gridx = 0; gbc.gridy = 3;
-        panel.add(new JLabel("Tanggal Mulai:"), gbc);
+        panel.add(new JLabel("Mulai (YYYY-MM-DD):"), gbc);
         
         gbc.gridx = 1;
-        JTextField txtStartDate = new JTextField("2025-12-01");
+        JTextField txtStartDate = new JTextField(LocalDate.now().toString());
         panel.add(txtStartDate, gbc);
         
         // End Date
         gbc.gridx = 0; gbc.gridy = 4;
-        panel.add(new JLabel("Tanggal Selesai:"), gbc);
+        panel.add(new JLabel("Selesai (kosong = seterusnya):"), gbc);
         
         gbc.gridx = 1;
-        JTextField txtEndDate = new JTextField("2025-12-31");
+        JTextField txtEndDate = new JTextField(LocalDate.now().plusDays(7).toString());
         panel.add(txtEndDate, gbc);
         
         // Buttons
@@ -494,7 +491,7 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
         JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         
         JButton btnSave = new JButton("Simpan");
-        btnSave.setBackground(new Color(76, 175, 80));
+        btnSave.setBackground(UiTheme.GREEN);
         btnSave.setForeground(Color.WHITE);
         btnSave.addActionListener(e -> {
             try {
@@ -525,8 +522,7 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
                 closure.setClosureType(closureType);
                 
                 closure.setReason(txtReason.getText());
-                closure.setStartDate(Date.valueOf(txtStartDate.getText()));
-                closure.setEndDate(Date.valueOf(txtEndDate.getText()));
+                applyDates(closure, txtStartDate.getText().trim(), txtEndDate.getText().trim());
                 closure.setCreatedBy(currentUserId);
                 
                 if (closureDAO.insertClosure(closure)) {
@@ -536,13 +532,14 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
                         JOptionPane.INFORMATION_MESSAGE);
                     dialog.dispose();
                     loadClosures();
+                    MapRefreshUtil.refreshRoads();
                 } else {
                     JOptionPane.showMessageDialog(dialog, 
                         "Gagal menambahkan penutupan jalan", 
                         "Error", 
                         JOptionPane.ERROR_MESSAGE);
                 }
-            } catch (Exception ex) {
+            } catch (IllegalArgumentException ex) {
                 JOptionPane.showMessageDialog(dialog, 
                     "Input tidak valid: " + ex.getMessage(), 
                     "Error", 
@@ -576,8 +573,8 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
         String roadName = (String) tableModel.getValueAt(selectedRow, 1);
         String type = (String) tableModel.getValueAt(selectedRow, 2);
         String reason = (String) tableModel.getValueAt(selectedRow, 3);
-        String startDate = tableModel.getValueAt(selectedRow, 4).toString();
-        String endDate = tableModel.getValueAt(selectedRow, 5).toString();
+        String startDate = java.util.Objects.toString(tableModel.getValueAt(selectedRow, 4), "");
+        String endDate = java.util.Objects.toString(tableModel.getValueAt(selectedRow, 5), "");
         
         // Create edit dialog
         JDialog dialog = new JDialog((Frame) SwingUtilities.getWindowAncestor(this), 
@@ -620,14 +617,14 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
         
         // Start Date
         gbc.gridx = 0; gbc.gridy = 3;
-        panel.add(new JLabel("Tanggal Mulai:"), gbc);
+        panel.add(new JLabel("Mulai (YYYY-MM-DD):"), gbc);
         gbc.gridx = 1;
         JTextField txtStartDate = new JTextField(startDate);
         panel.add(txtStartDate, gbc);
         
         // End Date
         gbc.gridx = 0; gbc.gridy = 4;
-        panel.add(new JLabel("Tanggal Selesai:"), gbc);
+        panel.add(new JLabel("Selesai (kosong = seterusnya):"), gbc);
         gbc.gridx = 1;
         JTextField txtEndDate = new JTextField(endDate);
         panel.add(txtEndDate, gbc);
@@ -638,7 +635,7 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
         JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         
         JButton btnSave = new JButton("Simpan");
-        btnSave.setBackground(new Color(76, 175, 80));
+        btnSave.setBackground(UiTheme.GREEN);
         btnSave.setForeground(Color.WHITE);
         btnSave.addActionListener(e -> {
             try {
@@ -665,8 +662,7 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
                 }
                 closure.setClosureType(closureType);
                 closure.setReason(txtReason.getText());
-                closure.setStartDate(Date.valueOf(txtStartDate.getText()));
-                closure.setEndDate(Date.valueOf(txtEndDate.getText()));
+                applyDates(closure, txtStartDate.getText().trim(), txtEndDate.getText().trim());
                 
                 if (closureDAO.updateClosure(closure)) {
                     JOptionPane.showMessageDialog(dialog, 
@@ -675,18 +671,18 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
                         JOptionPane.INFORMATION_MESSAGE);
                     dialog.dispose();
                     loadClosures();
+                    MapRefreshUtil.refreshRoads();
                 } else {
                     JOptionPane.showMessageDialog(dialog, 
                         "Gagal mengupdate penutupan jalan", 
                         "Error", 
                         JOptionPane.ERROR_MESSAGE);
                 }
-            } catch (Exception ex) {
+            } catch (IllegalArgumentException ex) {
                 JOptionPane.showMessageDialog(dialog, 
                     "Input tidak valid: " + ex.getMessage(), 
                     "Error", 
                     JOptionPane.ERROR_MESSAGE);
-                ex.printStackTrace();
             }
         });
         
@@ -725,6 +721,7 @@ public class RoadClosurePanel extends JPanel {  // ← INHERITANCE dari javax.sw
                     "Sukses", 
                     JOptionPane.INFORMATION_MESSAGE);
                 loadClosures();
+                MapRefreshUtil.refreshRoads();
             } else {
                 JOptionPane.showMessageDialog(this, 
                     "Gagal menghapus penutupan jalan", 
