@@ -26,9 +26,19 @@ Sistem navigasi berbasis peta interaktif untuk Kampus Universitas Sumatera Utara
 - **Java 21 LTS** - Bahasa pemrograman
 - **MySQL 8.0** - Database management system
 - **JXMapViewer2 2.6** - Komponen peta interaktif
-- **Google Maps API** - Layanan peta dan geocoding
+- **Google Routes API** - Rute dan data kemacetan (opsional)
+- **OpenStreetMap** - Jaringan jalan dan batas kampus (© OpenStreetMap contributors, ODbL)
+- **FlatLaf** - Tema tampilan Swing
 - **Maven** - Build automation tool
 - **Swing** - GUI framework
+
+## Pengaturan Google Maps
+
+1. Salin `config.properties.example` menjadi `config.properties`, lalu isi `MAPS_API_KEY`. File ini tidak ikut ke Git.
+2. Di Google Cloud Console, aktifkan **Routes API** (dan billing) pada project pemilik key.
+3. Bila key dibatasi, masukkan Routes API ke daftar API yang diizinkan.
+
+Tanpa Routes API, rute tetap dihitung dari peta jalan kampus dan tetap menghindari jalan yang ditutup, tetapi data kemacetan tidak tersedia.
 
 ## Fitur Utama
 
