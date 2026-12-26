@@ -1,0 +1,3 @@
+# Salin menjadi config.properties lalu isi key Google Maps Anda.
+# Wajib mengaktifkan "Routes API" di Google Cloud Console agar data macet tersedia.
+MAPS_API_KEY=

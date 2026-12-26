@@ -1,2 +1,5 @@
-﻿target/
+target/
 *.class
+
+# API key lokal - jangan di-commit
+config.properties

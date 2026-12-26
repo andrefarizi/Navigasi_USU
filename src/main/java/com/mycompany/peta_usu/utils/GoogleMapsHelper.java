@@ -42,7 +42,7 @@ import java.util.logging.Logger;
 public class GoogleMapsHelper {
     
     private static final Logger logger = Logger.getLogger(GoogleMapsHelper.class.getName());
-    private static final String API_KEY = "AIzaSyBy-ugy58EBTMwG2TqtBVlPhR8oF3LeMhA";
+    private static final String API_KEY = com.mycompany.peta_usu.config.AppConfig.getMapsApiKey();
     
     // USU Coordinates (center of campus)
     public static final double USU_CENTER_LAT = 3.5690;
@@ -53,7 +53,7 @@ public class GoogleMapsHelper {
      */
     public static String getStaticMapUrl(double latitude, double longitude, int width, int height, int zoom) {
         try {
-            String url = String.format(
+            String url = String.format(java.util.Locale.US,
                 "https://maps.googleapis.com/maps/api/staticmap?center=%f,%f&zoom=%d&size=%dx%d&maptype=roadmap&key=%s",
                 latitude, longitude, zoom, width, height, API_KEY
             );
@@ -70,7 +70,7 @@ public class GoogleMapsHelper {
     public static String getStaticMapUrlWithMarker(double latitude, double longitude, 
                                                     int width, int height, int zoom, String markerLabel) {
         try {
-            String url = String.format(
+            String url = String.format(java.util.Locale.US,
                 "https://maps.googleapis.com/maps/api/staticmap?center=%f,%f&zoom=%d&size=%dx%d&markers=color:red%%7Clabel:%s%%7C%f,%f&maptype=roadmap&key=%s",
                 latitude, longitude, zoom, width, height, 
                 URLEncoder.encode(markerLabel, "UTF-8"), 
@@ -87,7 +87,7 @@ public class GoogleMapsHelper {
      * Generate Google Maps embed URL untuk iframe/WebView
      */
     public static String getEmbedMapUrl(double latitude, double longitude, int zoom) {
-        return String.format(
+        return String.format(java.util.Locale.US,
             "https://www.google.com/maps/embed/v1/view?key=%s&center=%f,%f&zoom=%d",
             API_KEY, latitude, longitude, zoom
         );
@@ -220,7 +220,7 @@ public class GoogleMapsHelper {
      */
     public static String getDirections(double startLat, double startLng, double endLat, double endLng) {
         try {
-            String urlString = String.format(
+            String urlString = String.format(java.util.Locale.US,
                 "https://maps.googleapis.com/maps/api/directions/json?origin=%f,%f&destination=%f,%f&key=%s",
                 startLat, startLng, endLat, endLng, API_KEY
             );
