@@ -75,15 +75,15 @@ public class AdminMainFrame extends JFrame {  // ← INHERITANCE dari javax.swin
     
     private JPanel createHeaderPanel() {
         JPanel panel = new JPanel(new BorderLayout());
-        panel.setBackground(new Color(56, 136, 96));
+        panel.setBackground(UiTheme.GREEN);
         panel.setBorder(BorderFactory.createEmptyBorder(15, 20, 15, 20));
         
         JLabel titleLabel = new JLabel("Sistem Manajemen Admin PetaUSU");
-        titleLabel.setFont(new Font("Arial", Font.BOLD, 24));
+        titleLabel.setFont(UiTheme.font(Font.BOLD, 24));
         titleLabel.setForeground(Color.WHITE);
         
         JLabel subtitleLabel = new JLabel("Kelola penanda, gedung, dan informasi jalan");
-        subtitleLabel.setFont(new Font("Arial", Font.PLAIN, 14));
+        subtitleLabel.setFont(UiTheme.font(Font.PLAIN, 14));
         subtitleLabel.setForeground(new Color(220, 255, 220));
         
         JPanel textPanel = new JPanel(new GridLayout(2, 1));
@@ -95,7 +95,7 @@ public class AdminMainFrame extends JFrame {  // ← INHERITANCE dari javax.swin
         
         // Logout button
         JButton btnLogout = new JButton("Keluar");
-        btnLogout.setBackground(new Color(244, 67, 54));
+        btnLogout.setBackground(UiTheme.DANGER);
         btnLogout.setForeground(Color.WHITE);
         btnLogout.addActionListener(e -> {
             int confirm = JOptionPane.showConfirmDialog(this, 
@@ -123,7 +123,7 @@ public class AdminMainFrame extends JFrame {  // ← INHERITANCE dari javax.swin
         panel.setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
         
         JLabel lblFooter = new JLabel("© 2025 PetaUSU - Universitas Sumatera Utara Navigation System");
-        lblFooter.setFont(new Font("Arial", Font.PLAIN, 11));
+        lblFooter.setFont(UiTheme.font(Font.PLAIN, 11));
         lblFooter.setForeground(Color.GRAY);
         
         panel.add(lblFooter);
@@ -143,13 +143,13 @@ public class AdminMainFrame extends JFrame {  // ← INHERITANCE dari javax.swin
         
         // Statistics cards
         gbc.gridx = 0; gbc.gridy = 0;
-        panel.add(createStatCard("Total Buildings", "8", new Color(33, 150, 243)), gbc);
+        panel.add(createStatCard("Total Buildings", "8", UiTheme.INFO), gbc);
         
         gbc.gridx = 1;
-        panel.add(createStatCard("Total Markers", "15", new Color(76, 175, 80)), gbc);
+        panel.add(createStatCard("Total Markers", "15", UiTheme.GREEN), gbc);
         
         gbc.gridx = 2;
-        panel.add(createStatCard("Active Closures", "3", new Color(255, 152, 0)), gbc);
+        panel.add(createStatCard("Active Closures", "3", UiTheme.WARNING), gbc);
         
         // Recent activity
         gbc.gridx = 0; gbc.gridy = 1;
@@ -169,11 +169,11 @@ public class AdminMainFrame extends JFrame {  // ← INHERITANCE dari javax.swin
         ));
         
         JLabel lblTitle = new JLabel(title);
-        lblTitle.setFont(new Font("Arial", Font.PLAIN, 14));
+        lblTitle.setFont(UiTheme.font(Font.PLAIN, 14));
         lblTitle.setForeground(Color.WHITE);
         
         JLabel lblValue = new JLabel(value);
-        lblValue.setFont(new Font("Arial", Font.BOLD, 36));
+        lblValue.setFont(UiTheme.font(Font.BOLD, 36));
         lblValue.setForeground(Color.WHITE);
         lblValue.setHorizontalAlignment(JLabel.CENTER);
         
@@ -240,13 +240,7 @@ public class AdminMainFrame extends JFrame {  // ← INHERITANCE dari javax.swin
      * Test main
      */
     public static void main(String[] args) {
-        // Set look and feel
-        try {
-            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-        
+        UiTheme.install();
         // Launch dengan user ID 1 (admin)
         launch(1);
     }
